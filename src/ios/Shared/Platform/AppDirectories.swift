@@ -28,7 +28,15 @@ enum AppDirectories {
     /// be read or written here.
     static func appGroupContainer(_ groupID: String) -> URL? {
         #if os(iOS)
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID)
+        if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) {
+            return url
+        }
+        // Self-signed builds may lack the App Group entitlement (the signing
+        // profile does not grant it). Fall back to a local directory so the
+        // app still launches; only extension sharing is lost.
+        let url = library.appendingPathComponent("AppGroupFallback", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
         #else
         let url = URL(fileURLWithPath: MinisHomeDirectory(), isDirectory: true)
             .appendingPathComponent("AppGroup", isDirectory: true)
