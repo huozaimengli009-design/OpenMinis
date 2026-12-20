@@ -34,6 +34,9 @@ if [ -n "${GITHUB_PATH:-}" ]; then
   echo "$MESON_BIN" >> "$GITHUB_PATH"
 fi
 go version
+# rclone-mobile go.mod pins go 1.25.5; newer Go breaks go-json-experiment.
+export GOTOOLCHAIN=go1.25.5
+go version
 ninja --version
 # iSH VDSO build invokes clang -fuse-ld=lld; make sure ld.lld is findable.
 export PATH="$(brew --prefix lld)/bin:$(brew --prefix llvm)/bin:$PATH"
