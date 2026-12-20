@@ -96,7 +96,7 @@ if [ "$RC" -ne 0 ]; then
   # multiline error annotation (readable via the public annotations API).
   {
     echo "BUILD FAILED rc=$RC"
-    grep -inE "error:|fatal error|BUILD FAILED|The following build commands failed" "$FULL_LOG" | tail -25
+    grep -inE ": error: |fatal error|BUILD FAILED|The following build commands failed" "$FULL_LOG" | tail -25
     echo "--- tail ---"
     tail -30 "$FULL_LOG"
   } > "$RUNNER_TEMP/err.txt"

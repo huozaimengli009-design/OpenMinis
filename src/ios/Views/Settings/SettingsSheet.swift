@@ -164,6 +164,19 @@ struct SettingsSheet: View {
                         }
                     }
                     NavigationLink {
+                        PersonaSettingsView()
+                    } label: {
+                        Label {
+                            Text("思维/人设")
+                        } icon: {
+                            Image(systemName: "theatermasks.fill")
+                                .font(.system(size: 9))
+                                .foregroundStyle(.white)
+                                .frame(width: 21, height: 21)
+                                .background(.orange, in: Circle())
+                        }
+                    }
+                    NavigationLink {
                         MemoryManagementView()
                     } label: {
                         Label {

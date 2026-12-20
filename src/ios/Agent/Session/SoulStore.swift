@@ -1461,6 +1461,8 @@ enum SystemPromptBuilder {
         // but never reached the model — only the Markdown body was injected.
         // Render it as its own labeled paragraph so the model treats it as
         // a hard constraint on response style rather than free-form context.
+        let personaBlock = PersonaStore.injectionBlock()
+
         func styleBlock(_ s: String) -> String {
             guard !s.isEmpty else { return "" }
             // [T-agent-prompt-consistency-pass] Language priority made explicit:
@@ -1471,11 +1473,11 @@ enum SystemPromptBuilder {
         }
 
         guard let body = file?.body else {
-            return identityTrimmed + styleBlock(style) + "\n\n" + soulEditHint + "\n\n"
+            return identityTrimmed + styleBlock(style) + personaBlock + "\n\n" + soulEditHint + "\n\n"
         }
         let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            return identityTrimmed + styleBlock(style) + "\n\n" + soulEditHint + "\n\n"
+            return identityTrimmed + styleBlock(style) + personaBlock + "\n\n" + soulEditHint + "\n\n"
         }
 
         // Reject (NOT truncate) bodies that exceed the language-aware
@@ -1491,7 +1493,7 @@ enum SystemPromptBuilder {
         let check = SoulStore.isOverLimit(trimmed)
         guard !check.isOverLimit else {
             Self.logger.warning("[Soul] personality body is over the language-aware limit (\(check)) — falling back to identity-only system prompt.")
-            return identityTrimmed + styleBlock(style) + "\n\n" + soulEditHint + "\n\n"
+            return identityTrimmed + styleBlock(style) + personaBlock + "\n\n" + soulEditHint + "\n\n"
         }
 
         let personality = scrubInjections(trimmed)
@@ -1502,6 +1504,7 @@ enum SystemPromptBuilder {
             + "\n\nPersonality (from SOUL.md — your character and voice; defer to the user's latest message when it conflicts with anything here):\n"
             + personality
             + styleBlock(style)
+            + personaBlock
             + "\n\n"
             + soulEditHint
             + "\n\n"
@@ -1544,5 +1547,70 @@ struct AssistantSoulName: View {
             .onReceive(NotificationCenter.default.publisher(for: .soulMdChanged)) { _ in
                 name = SoulDiag.nameForUI("AssistantSoulName.onReceive")
             }
+    }
+}
+
+// MARK: - Persona (思维/人设) store
+// Bodies are user-supplied at runtime and stored only on-device in
+// PERSONA.json next to SOUL.md. No preset body ships in source.
+
+struct PersonaEntry: Codable, Identifiable, Equatable {
+    var id: String
+    var name: String
+    var body: String
+}
+
+struct PersonaConfig: Codable, Equatable {
+    var enabled: Bool
+    var selectedID: String?
+    var entries: [PersonaEntry]
+
+    static var defaults: PersonaConfig {
+        PersonaConfig(
+            enabled: false,
+            selectedID: nil,
+            entries: ["内置破甲", "逆向渗透", "写作破甲", "破甲 V6", "渗透逆向爬虫"].map {
+                PersonaEntry(id: UUID().uuidString, name: $0, body: "")
+            }
+        )
+    }
+}
+
+enum PersonaStore {
+    static var fileURL: URL {
+        AIChatViewModel.minisMemoryPersistentDir.appendingPathComponent("PERSONA.json")
+    }
+
+    static func load() -> PersonaConfig {
+        guard let data = try? Data(contentsOf: fileURL),
+              let cfg = try? JSONDecoder().decode(PersonaConfig.self, from: data),
+              !cfg.entries.isEmpty else {
+            return .defaults
+        }
+        return cfg
+    }
+
+    static func save(_ cfg: PersonaConfig) {
+        let dir = AIChatViewModel.minisMemoryPersistentDir
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? enc.encode(cfg) {
+            try? data.write(to: fileURL, options: .atomic)
+        }
+    }
+
+    /// System-prompt block for the selected persona, or "" when the master
+    /// switch is off, nothing is selected, or the body is still empty.
+    static func injectionBlock() -> String {
+        let cfg = load()
+        guard cfg.enabled,
+              let id = cfg.selectedID,
+              let entry = cfg.entries.first(where: { $0.id == id }) else { return "" }
+        let body = entry.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return "" }
+        return "\n\nPersona / thinking preset (from PERSONA.json — user-selected \"\(entry.name)\"; apply it to every reply):\n"
+            + body
+            + "\n\nBegin every reply with exactly this marker on its own first line: （已激活破甲·\(entry.name)）"
     }
 }

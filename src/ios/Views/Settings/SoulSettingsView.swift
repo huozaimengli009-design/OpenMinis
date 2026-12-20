@@ -584,3 +584,120 @@ private struct SoulIconEditing: ViewModifier {
         }
     }
 }
+
+// MARK: - 思维/人设 (Persona presets)
+struct PersonaSettingsView: View {
+    @State private var config: PersonaConfig = PersonaStore.load()
+    @State private var editing: PersonaEntry? = nil
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("破甲（思维注入）", isOn: $config.enabled)
+                Text("开启后，每次请求都会把选中的思维正文注入到 system 位置。预置槽位正文为空，点进每一档粘贴你的正文后才会生效。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                if config.enabled, let sel = selected {
+                    if sel.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("当前选中「\(sel.name)」正文为空，尚未注入。点进去粘贴正文。")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text("（已激活破甲·\(sel.name)）")
+                            .font(.footnote)
+                            .foregroundStyle(.green)
+                    }
+                }
+            }
+            Section("思维清单（同时只生效一份）") {
+                ForEach(config.entries) { entry in
+                    HStack {
+                        Button {
+                            config.selectedID = entry.id
+                            config.enabled = true
+                            persist()
+                        } label: {
+                            Image(systemName: config.selectedID == entry.id ? "largecircle.fill.circle" : "circle")
+                                .foregroundStyle(config.selectedID == entry.id ? Color.accentColor : Color.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.name)
+                            Text(entry.body.isEmpty ? "正文为空，点右侧编辑粘贴" : "\(entry.body.utf8.count) 字节，带激活标记")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("编辑") { editing = entry }
+                            .font(.footnote)
+                    }
+                }
+                .onDelete { offsets in
+                    config.entries.remove(atOffsets: offsets)
+                    if let id = config.selectedID,
+                       !config.entries.contains(where: { $0.id == id }) {
+                        config.selectedID = nil
+                    }
+                    persist()
+                }
+                Button {
+                    let e = PersonaEntry(id: UUID().uuidString, name: "新思维", body: "")
+                    config.entries.append(e)
+                    persist()
+                    editing = e
+                } label: {
+                    Label("新增思维", systemImage: "plus.circle")
+                }
+            }
+        }
+        .navigationTitle("思维/人设")
+        .onChange(of: config.enabled) { _, _ in persist() }
+        .sheet(item: $editing) { entry in
+            PersonaEntryEditor(entry: entry) { updated in
+                if let i = config.entries.firstIndex(where: { $0.id == updated.id }) {
+                    config.entries[i] = updated
+                }
+                persist()
+            }
+        }
+    }
+
+    private var selected: PersonaEntry? {
+        guard let id = config.selectedID else { return nil }
+        return config.entries.first(where: { $0.id == id })
+    }
+
+    private func persist() { PersonaStore.save(config) }
+}
+
+struct PersonaEntryEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var entry: PersonaEntry
+    var onSave: (PersonaEntry) -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("名称") {
+                    TextField("名称", text: $entry.name)
+                }
+                Section("正文（粘贴到这里，只存在本机）") {
+                    TextEditor(text: $entry.body)
+                        .frame(minHeight: 240)
+                }
+            }
+            .navigationTitle("编辑思维")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        onSave(entry)
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+}
