@@ -2327,7 +2327,7 @@ extension BackgroundKeepAliveManager {
     enum ContinuedMode: String { case off, preferred, fallback }
 
     static let continuedModeKey = "bka.continuedProcessingMode"
-    static let continuedIdPrefix = "com.openminis.app.continued."
+    static let continuedIdPrefix = "com.zhixing.minis.continued."
 
     /// [T-bka-continued-killed-card] The id of the continued task this process
     /// is running, cleared when it completes. Still set at the next launch =

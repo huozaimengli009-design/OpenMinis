@@ -73,7 +73,7 @@ enum HandoffAudit {
 /// (different bundle ids, same container) get the same token is unverified,
 /// so the receive page treats "different" as cross-domain - the safe default.
 enum HandoffSyncUniverse {
-    static let container = "iCloud.com.openminis.app"
+    static let container = "iCloud.com.zhixing.minis"
 
     static func current() -> String? {
         guard UserDefaults.standard.bool(forKey: "cloudSync.v2.enabled"),
