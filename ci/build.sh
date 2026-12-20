@@ -74,7 +74,7 @@ xcodebuild -project src/ios/Minis.xcodeproj -scheme Minis \
   -configuration Debug -destination 'generic/platform=iOS' \
   -derivedDataPath "$RUNNER_TEMP/DerivedData" \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-  build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | tail -100
+  build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
 
 stage "Package IPA"
 APP=$(find "$RUNNER_TEMP/DerivedData/Build/Products" -maxdepth 2 -name "*.app" | head -1)
