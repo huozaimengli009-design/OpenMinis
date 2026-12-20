@@ -141,8 +141,11 @@ struct MountedFoldersSettingsView: View {
             }
         }
         .task { await refreshNetworkStates() }
-        .fileImporter(isPresented: $showingPicker, allowedContentTypes: [.folder]) { result in
-            if case .success(let url) = result {
+        .onChange(of: showingPicker) { show in
+            guard show else { return }
+            showingPicker = false
+            UIKitFolderPicker.present { url in
+                guard let url else { return }
                 // `UIDocumentPickerViewController` fires its `didPickDocumentsAt`
                 // delegate *after* SwiftUI has already started dismissing the
                 // sheet, but we still need to wait until the dismissal fully
@@ -197,8 +200,10 @@ struct MountedFoldersSettingsView: View {
             )
         }
         // [FIX-261024-07] Re-select the folder of a mount whose bookmark died.
-        .fileImporter(isPresented: Binding(get: { reauthorizing != nil }, set: { if !$0 { reauthorizing = nil } }), allowedContentTypes: [.folder]) { result in
-            if case .success(let url) = result, let target = reauthorizing {
+        .onChange(of: reauthorizing?.id) { _ in
+            guard let target = reauthorizing else { return }
+            UIKitFolderPicker.present { url in
+                guard let url else { reauthorizing = nil; return }
                 mountUILogger.info("FolderPicker reauthorize '\(target.name)' url=\(url.path)")
                 // Same deferral as the add flow: let the picker finish leaving
                 // before an error alert may need to be presented.
@@ -693,5 +698,43 @@ final class MountedFoldersViewModel: ObservableObject {
     func setUserAllowWrite(id: UUID, to allow: Bool) {
         MountedFoldersManager.shared.setUserAllowWrite(id: id, to: allow)
         refresh()
+    }
+}
+
+
+/// Presents the document picker from the topmost view controller,
+/// bypassing SwiftUI sheet stacking (picker Open button was
+/// unresponsive when presented inside the Settings sheet).
+final class UIKitFolderPicker: NSObject, UIDocumentPickerDelegate {
+    private static var retained: UIKitFolderPicker?
+    private var completion: ((URL?) -> Void)?
+
+    static func present(completion: @escaping (URL?) -> Void) {
+        let picker = UIKitFolderPicker()
+        picker.completion = completion
+        retained = picker
+        let vc = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+        vc.delegate = picker
+        vc.allowsMultipleSelection = false
+        DispatchQueue.main.async {
+            var top = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap { $0.windows }
+                .first(where: { $0.isKeyWindow })?.rootViewController
+            while let presented = top?.presentedViewController {
+                top = presented
+            }
+            top?.present(vc, animated: true)
+        }
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        completion?(urls.first)
+        Self.retained = nil
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        completion?(nil)
+        Self.retained = nil
     }
 }

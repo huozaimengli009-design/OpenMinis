@@ -714,10 +714,12 @@ struct PersonaSettingsView: View {
         }
         .navigationTitle("思维/人设")
         .onChange(of: config.enabled) { _ in persist() }
-        .fileImporter(isPresented: $showingImporter,
-                      allowedContentTypes: [.plainText, .text, .json, UTType(filenameExtension: "md") ?? .plainText],
-                      allowsMultipleSelection: true) { result in
-            importFiles(result)
+        .onChange(of: showingImporter) { show in
+            guard show else { return }
+            showingImporter = false
+            UIKitFilePicker.present { urls in
+                importFiles(.success(urls))
+            }
         }
         .sheet(isPresented: $showingPreview) {
             NavigationStack {
@@ -951,5 +953,38 @@ struct LoreEntryEditor: View {
                 }
             }
         }
+    }
+}
+
+
+final class UIKitFilePicker: NSObject, UIDocumentPickerDelegate {
+    private static var retained: UIKitFilePicker?
+    private var completion: (([URL]) -> Void)?
+    static func present(completion: @escaping ([URL]) -> Void) {
+        let picker = UIKitFilePicker()
+        picker.completion = completion
+        retained = picker
+        let types: [UTType] = [.plainText, .text, .json, UTType(filenameExtension: "md") ?? .plainText]
+        let vc = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        vc.delegate = picker
+        vc.allowsMultipleSelection = true
+        DispatchQueue.main.async {
+            var top = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap { $0.windows }
+                .first(where: { $0.isKeyWindow })?.rootViewController
+            while let presented = top?.presentedViewController {
+                top = presented
+            }
+            top?.present(vc, animated: true)
+        }
+    }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        completion?(urls)
+        Self.retained = nil
+    }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        completion?([])
+        Self.retained = nil
     }
 }
