@@ -656,7 +656,7 @@ struct PersonaSettingsView: View {
                 } label: {
                     Label("一键导出备份", systemImage: "square.and.arrow.up")
                 }
-                Text("多选 general / hardcore / reversing / writing / crawl 五份正文文件，会按文件名自动填入对应档位；选 PERSONA.json 则整表导入。导出会把全部档位存成一个备份文件。")
+                Text("多选任意正文文件（.md/.txt）：已知五份按文件名对号入座，其他文件以文件名新建或更新档位；选备份 .json 则整表导入。导出会把全部档位存成一个备份文件。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Button {
@@ -864,6 +864,18 @@ struct PersonaEntryEditor: View {
                 Section("正文（粘贴到这里，只存在本机）") {
                     TextEditor(text: $entry.body)
                         .frame(minHeight: 240)
+                    Button {
+                        UIKitFilePicker.present { urls in
+                            guard let url = urls.first,
+                                  let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+                            entry.body = text
+                            if entry.name == "新思维" || entry.name.isEmpty {
+                                entry.name = url.deletingPathExtension().lastPathComponent
+                            }
+                        }
+                    } label: {
+                        Label("一键导入文件到正文", systemImage: "square.and.arrow.down")
+                    }
                 }
                 Section("注入方式") {
                     Picker("位置", selection: $entry.mode) {
