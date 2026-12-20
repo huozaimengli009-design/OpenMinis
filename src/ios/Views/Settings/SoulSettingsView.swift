@@ -664,6 +664,14 @@ struct PersonaSettingsView: View {
                 } label: {
                     Label("注入预览", systemImage: "eye")
                 }
+                Button {
+                    importFromSharedFolder()
+                } label: {
+                    Label("从共享文件夹导入", systemImage: "folder")
+                }
+                Text("选择器打不开时用这个：把五份正文放进 App 的共享文件夹（或让 Minis 自己下载到 /var/minis/shared），点这里自动对号入座。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
             Section("世界书（关键词触发）") {
                 ForEach(config.lore) { lore in
@@ -757,6 +765,32 @@ struct PersonaSettingsView: View {
     }
 
     private func persist() { PersonaStore.save(config) }
+
+    private func importFromSharedFolder() {
+        let mapping: [String: String] = [
+            "general": "内置破甲", "hardcore": "破甲 V6", "reversing": "逆向渗透",
+            "writing": "写作破甲", "crawl": "渗透逆向爬虫",
+        ]
+        let roots = [AIChatViewModel.minisSharedPersistentDir,
+                     AIChatViewModel.minisMemoryPersistentDir]
+        var imported: [String] = []
+        for root in roots {
+            guard let en = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { continue }
+            for case let url as URL in en {
+                let base = url.deletingPathExtension().lastPathComponent.lowercased()
+                guard let target = mapping[base],
+                      let i = config.entries.firstIndex(where: { $0.name == target }),
+                      let text = try? String(contentsOf: url, encoding: .utf8),
+                      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                config.entries[i].body = text
+                if !imported.contains(target) { imported.append(target) }
+            }
+        }
+        persist()
+        importMessage = imported.isEmpty
+            ? "共享文件夹里没找到五份正文。把 general/hardcore/reversing/writing/crawl 放进 /var/minis/shared 再试。"
+            : "已导入：\(imported.joined(separator: "、"))。"
+    }
 
     private func importFiles(_ result: Result<[URL], Error>) {
         guard case .success(let urls) = result else {
