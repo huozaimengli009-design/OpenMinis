@@ -2,19 +2,24 @@
 # Build unsigned Minis IPA on a macOS GitHub Actions runner.
 # Called from .github/workflows/build-ios-ipa.yml (thin workflow).
 # Env: DEPS_CACHE_HIT=true skips native deps build; RUNNER_TEMP for outputs.
-set -euo pipefail
+set -uo pipefail
 
 RUNNER_TEMP="${RUNNER_TEMP:-$(mktemp -d)}"
 export RUNNER_TEMP
+FULL_LOG="$RUNNER_TEMP/build-full.log"
 
-echo "== Select Xcode and show versions =="
+stage() { echo "::notice::STAGE: $1"; echo "== $1 =="; }
+
+main() {
+set -e
+stage "Select Xcode and show versions"
 ls /Applications | grep -i xcode || true
 xcodebuild -version
 xcrun --sdk iphoneos --show-sdk-version
 sw_vers
 arch
 
-echo "== Install build tools =="
+stage "Install build tools"
 for pkg in ninja llvm libarchive pkg-config go; do
   if brew list --versions "$pkg" >/dev/null 2>&1; then
     echo "$pkg already installed"
@@ -31,38 +36,41 @@ fi
 go version
 ninja --version
 
-echo "== Download Metal Toolchain (best effort) =="
+stage "Download Metal Toolchain (best effort)"
 xcodebuild -downloadComponent MetalToolchain || true
 
 if [ "${DEPS_CACHE_HIT:-}" != "true" ]; then
-  echo "== Build native deps =="
+  stage "Build lame"
   ./deps/build_lame.sh
+  stage "Build ffmpeg"
   ./deps/build_ffmpeg.sh
+  stage "Build ish"
   ./deps/build_ish.sh
+  stage "Prepare alpine rootfs"
   ./deps/prepare_alpine_rootfs.sh
+  stage "Build rclone"
   ./deps/build_rclone_ios.sh
 else
-  echo "== Native deps cache hit, skipping deps build =="
+  stage "Native deps cache hit, skipping deps build"
 fi
 
-echo "== Verify deps outputs =="
+stage "Verify deps outputs"
 ls deps/frameworks deps/libs deps/resources
 test -d deps/frameworks/FFmpeg.framework
 test -d deps/frameworks/Rclone.xcframework
 
-echo "== Prepare config template =="
+stage "Prepare config template"
 cp src/ios/Configs/ProviderCustomization.xcconfig.example \
    src/ios/Configs/ProviderCustomization.xcconfig
 
-echo "== Build app (unsigned) =="
-set -o pipefail
+stage "Build app (unsigned)"
 xcodebuild -project src/ios/Minis.xcodeproj -scheme Minis \
   -configuration Debug -destination 'generic/platform=iOS' \
   -derivedDataPath "$RUNNER_TEMP/DerivedData" \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
   build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | tail -100
 
-echo "== Package IPA =="
+stage "Package IPA"
 APP=$(find "$RUNNER_TEMP/DerivedData/Build/Products" -maxdepth 2 -name "*.app" | head -1)
 echo "App: $APP"
 test -n "$APP"
@@ -71,3 +79,17 @@ cp -R "$APP" "$RUNNER_TEMP/Payload/"
 cd "$RUNNER_TEMP"
 zip -qry Minis-unsigned.ipa Payload
 ls -lh Minis-unsigned.ipa
+}
+
+main 2>&1 | tee "$FULL_LOG"
+RC=${PIPESTATUS[0]}
+# Make sure the failure-log artifact always has the full log.
+cp "$FULL_LOG" "$RUNNER_TEMP/xcodebuild.log" 2>/dev/null || true
+if [ "$RC" -ne 0 ]; then
+  echo "::error::BUILD FAILED rc=$RC, last log lines follow"
+  tail -60 "$FULL_LOG" | while IFS= read -r line; do
+    esc=$(printf '%s' "$line" | cut -c1-400 | sed 's/%/%25/g; s/\r/%0D/g')
+    echo "::error::$esc"
+  done
+fi
+exit "$RC"
