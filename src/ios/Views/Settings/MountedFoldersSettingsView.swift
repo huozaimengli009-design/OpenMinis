@@ -141,8 +141,8 @@ struct MountedFoldersSettingsView: View {
             }
         }
         .task { await refreshNetworkStates() }
-        .sheet(isPresented: $showingPicker) {
-            FolderPicker { url in
+        .fileImporter(isPresented: $showingPicker, allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result {
                 // `UIDocumentPickerViewController` fires its `didPickDocumentsAt`
                 // delegate *after* SwiftUI has already started dismissing the
                 // sheet, but we still need to wait until the dismissal fully
@@ -197,8 +197,8 @@ struct MountedFoldersSettingsView: View {
             )
         }
         // [FIX-261024-07] Re-select the folder of a mount whose bookmark died.
-        .sheet(item: $reauthorizing) { target in
-            FolderPicker { url in
+        .fileImporter(isPresented: Binding(get: { reauthorizing != nil }, set: { if !$0 { reauthorizing = nil } }), allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result, let target = reauthorizing {
                 mountUILogger.info("FolderPicker reauthorize '\(target.name)' url=\(url.path)")
                 // Same deferral as the add flow: let the picker finish leaving
                 // before an error alert may need to be presented.
