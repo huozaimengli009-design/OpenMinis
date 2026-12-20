@@ -331,6 +331,7 @@ extension AIChatViewModel {
         // `var` for [T-ios-switch-model-next-request]: a mid-turn model switch
         // replaces it so the next request carries the new model's limits.
         var activeModel = ProviderConfigStore.shared.entry(for: entry.id)?.model ?? selectedModel
+        UserDefaults.standard.set(activeModel.id, forKey: "persona.lastModelId")
         if let capFragment = activeModel.capabilityPromptFragment {
             userSystemPrompt += "\n\n" + capFragment
         }

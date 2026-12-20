@@ -591,6 +591,7 @@ struct PersonaSettingsView: View {
     @State private var config: PersonaConfig = PersonaStore.load()
     @State private var editing: PersonaEntry? = nil
     @State private var showingImporter = false
+    @State private var showingExporter = false
     @State private var importMessage: String? = nil
 
     var body: some View {
@@ -648,7 +649,12 @@ struct PersonaSettingsView: View {
                 } label: {
                     Label("一键导入正文（多选文件）", systemImage: "square.and.arrow.down")
                 }
-                Text("多选 general / hardcore / reversing / writing / crawl 五份正文文件，会按文件名自动填入对应档位；选 PERSONA.json 则整表导入。")
+                Button {
+                    showingExporter = true
+                } label: {
+                    Label("一键导出备份", systemImage: "square.and.arrow.up")
+                }
+                Text("多选 general / hardcore / reversing / writing / crawl 五份正文文件，会按文件名自动填入对应档位；选 PERSONA.json 则整表导入。导出会把全部档位存成一个备份文件。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Button {
@@ -668,6 +674,10 @@ struct PersonaSettingsView: View {
                       allowsMultipleSelection: true) { result in
             importFiles(result)
         }
+        .fileExporter(isPresented: $showingExporter,
+                      document: PersonaExportDocument(config: config),
+                      contentType: .json,
+                      defaultFilename: "PERSONA-backup") { _ in }
         .alert("导入结果", isPresented: Binding(get: { importMessage != nil },
                                               set: { if !$0 { importMessage = nil } })) {
             Button("好", role: .cancel) { importMessage = nil }
@@ -762,6 +772,25 @@ struct PersonaEntryEditor: View {
                     TextEditor(text: $entry.body)
                         .frame(minHeight: 240)
                 }
+                Section("注入方式") {
+                    Picker("位置", selection: $entry.mode) {
+                        Text("System 注入").tag("system")
+                        Text("用户指令式").tag("userPrefix")
+                        Text("双重注入").tag("both")
+                    }
+                    Picker("强度", selection: $entry.strength) {
+                        Text("轻").tag("light")
+                        Text("中").tag("medium")
+                        Text("重（长对话防稀释）").tag("heavy")
+                    }
+                    Text("不同模型吃注入的方式不同：DeepSeek 用 System＋中即可；不听话的模型试双重注入＋重。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Section("模型适配段（可选，拼在正文后面）") {
+                    TextEditor(text: $entry.appendix)
+                        .frame(minHeight: 80)
+                }
             }
             .navigationTitle("编辑思维")
             .toolbar {
@@ -776,5 +805,21 @@ struct PersonaEntryEditor: View {
                 }
             }
         }
+    }
+}
+
+
+struct PersonaExportDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+    var config: PersonaConfig
+    init(config: PersonaConfig) { self.config = config }
+    init(configuration: ReadConfiguration) throws {
+        config = .defaults
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try enc.encode(config)
+        return FileWrapper(regularFileWithContents: data)
     }
 }
