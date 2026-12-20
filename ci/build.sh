@@ -86,10 +86,15 @@ RC=${PIPESTATUS[0]}
 # Make sure the failure-log artifact always has the full log.
 cp "$FULL_LOG" "$RUNNER_TEMP/xcodebuild.log" 2>/dev/null || true
 if [ "$RC" -ne 0 ]; then
-  echo "::error::BUILD FAILED rc=$RC, last log lines follow"
-  tail -60 "$FULL_LOG" | while IFS= read -r line; do
-    esc=$(printf '%s' "$line" | cut -c1-400 | sed 's/%/%25/g; s/\r/%0D/g')
-    echo "::error::$esc"
-  done
+  # GitHub caps annotations per step, so pack the useful lines into ONE
+  # multiline error annotation (readable via the public annotations API).
+  {
+    echo "BUILD FAILED rc=$RC"
+    grep -inE "error|failed|not found|no such|undefined|fatal" "$FULL_LOG" | tail -25
+    echo "--- tail ---"
+    tail -30 "$FULL_LOG"
+  } > "$RUNNER_TEMP/err.txt"
+  ESC=$(head -c 3500 "$RUNNER_TEMP/err.txt" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+  echo "::error::$ESC"
 fi
 exit "$RC"
