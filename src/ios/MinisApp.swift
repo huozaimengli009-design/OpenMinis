@@ -83,6 +83,7 @@ struct MinisApp: App {
         // [T-crash-breadcrumbs] Rotate the previous run's breadcrumbs and start
         // this run's ring + 15 s resource sampling, before anything else runs.
         CrashBreadcrumbs.start()
+        DocumentsSync.run()
         ResourceSampler.shared.start()
         // [INV-261110-02] The main thread's real stack size, to tell whether iOS
         // honoured the 16 MB -stack_size in LC_MAIN.
@@ -1282,6 +1283,37 @@ struct MinisApp: App {
             binding.wrappedValue = WebAppPresentation(id: shortcut.id, shortcut: shortcut, resolved: resolved)
         } catch {
             lifecycleLog.error("[WebApp] deeplink resolve failed scope=\(shortcut.pathScope.rawValue) htmlPath=\(shortcut.htmlPath) error=\(error)")
+        }
+    }
+}
+
+
+/// Sync workaround for self-signed builds where the document-picker folder
+/// grant is unavailable: mirror Documents/sync (visible in Files, writable
+/// by Shortcuts) into the shared dir on launch, and mirror shared/sync-out
+/// back to Documents/sync-out so Shortcuts can copy results out.
+enum DocumentsSync {
+    static func run() {
+        DispatchQueue.global(qos: .utility).async {
+            let fm = FileManager.default
+            guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+            let syncIn = docs.appendingPathComponent("sync", isDirectory: true)
+            let syncOut = docs.appendingPathComponent("sync-out", isDirectory: true)
+            try? fm.createDirectory(at: syncIn, withIntermediateDirectories: true)
+            try? fm.createDirectory(at: syncOut, withIntermediateDirectories: true)
+            let shared = AIChatViewModel.minisSharedPersistentDir
+            mirror(from: syncIn, to: shared.appendingPathComponent("sync", isDirectory: true))
+            mirror(from: shared.appendingPathComponent("sync-out", isDirectory: true), to: syncOut)
+        }
+    }
+    private static func mirror(from src: URL, to dst: URL) {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(at: src, includingPropertiesForKeys: nil) else { return }
+        try? fm.createDirectory(at: dst, withIntermediateDirectories: true)
+        for item in items {
+            let target = dst.appendingPathComponent(item.lastPathComponent)
+            try? fm.removeItem(at: target)
+            try? fm.copyItem(at: item, to: target)
         }
     }
 }
