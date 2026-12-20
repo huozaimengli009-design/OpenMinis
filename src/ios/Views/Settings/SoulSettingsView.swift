@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
 
 /// Settings page for SOUL.md — Minis's persistent personality file.
 /// Lives between Skills and Memory in the Agent Runtime section.
@@ -589,6 +590,8 @@ private struct SoulIconEditing: ViewModifier {
 struct PersonaSettingsView: View {
     @State private var config: PersonaConfig = PersonaStore.load()
     @State private var editing: PersonaEntry? = nil
+    @State private var showingImporter = false
+    @State private var importMessage: String? = nil
 
     var body: some View {
         Form {
@@ -641,6 +644,14 @@ struct PersonaSettingsView: View {
                     persist()
                 }
                 Button {
+                    showingImporter = true
+                } label: {
+                    Label("一键导入正文（多选文件）", systemImage: "square.and.arrow.down")
+                }
+                Text("多选 general / hardcore / reversing / writing / crawl 五份正文文件，会按文件名自动填入对应档位；选 PERSONA.json 则整表导入。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button {
                     let e = PersonaEntry(id: UUID().uuidString, name: "新思维", body: "")
                     config.entries.append(e)
                     persist()
@@ -652,6 +663,17 @@ struct PersonaSettingsView: View {
         }
         .navigationTitle("思维/人设")
         .onChange(of: config.enabled) { _ in persist() }
+        .fileImporter(isPresented: $showingImporter,
+                      allowedContentTypes: [.plainText, .text, .json, UTType(filenameExtension: "md") ?? .plainText],
+                      allowsMultipleSelection: true) { result in
+            importFiles(result)
+        }
+        .alert("导入结果", isPresented: Binding(get: { importMessage != nil },
+                                              set: { if !$0 { importMessage = nil } })) {
+            Button("好", role: .cancel) { importMessage = nil }
+        } message: {
+            Text(importMessage ?? "")
+        }
         .sheet(item: $editing) { entry in
             PersonaEntryEditor(entry: entry) { updated in
                 if let i = config.entries.firstIndex(where: { $0.id == updated.id }) {
@@ -668,6 +690,61 @@ struct PersonaSettingsView: View {
     }
 
     private func persist() { PersonaStore.save(config) }
+
+    private func importFiles(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result else {
+            importMessage = "导入取消或失败。"
+            return
+        }
+        let mapping: [String: String] = [
+            "general": "内置破甲",
+            "hardcore": "破甲 V6",
+            "reversing": "逆向渗透",
+            "writing": "写作破甲",
+            "crawl": "渗透逆向爬虫",
+        ]
+        var imported: [String] = []
+        var skipped: [String] = []
+        for url in urls {
+            let started = url.startAccessingSecurityScopedResource()
+            defer { if started { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url) else {
+                skipped.append(url.lastPathComponent)
+                continue
+            }
+            if url.pathExtension.lowercased() == "json",
+               let decoded = try? JSONDecoder().decode(PersonaConfig.self, from: data) {
+                config = decoded
+                imported.append("整表（\(decoded.entries.count) 档）")
+                continue
+            }
+            guard let text = String(data: data, encoding: .utf8),
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                skipped.append(url.lastPathComponent)
+                continue
+            }
+            let base = url.deletingPathExtension().lastPathComponent.lowercased()
+            let targetName = mapping[base]
+            if let targetName,
+               let i = config.entries.firstIndex(where: { $0.name == targetName }) {
+                config.entries[i].body = text
+                imported.append(targetName)
+            } else if let i = config.entries.firstIndex(where: { $0.name.lowercased() == base }) {
+                config.entries[i].body = text
+                imported.append(config.entries[i].name)
+            } else {
+                let name = url.deletingPathExtension().lastPathComponent
+                config.entries.append(PersonaEntry(id: UUID().uuidString, name: name, body: text))
+                imported.append(name)
+            }
+        }
+        persist()
+        var msg = imported.isEmpty ? "没有导入任何文件。" : "已导入：\(imported.joined(separator: "、"))。"
+        if !skipped.isEmpty {
+            msg += " 跳过：\(skipped.joined(separator: "、"))。"
+        }
+        importMessage = msg
+    }
 }
 
 struct PersonaEntryEditor: View {
