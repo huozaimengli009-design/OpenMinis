@@ -713,7 +713,7 @@ final class UIKitFolderPicker: NSObject, UIDocumentPickerDelegate {
         let picker = UIKitFolderPicker()
         picker.completion = completion
         retained = picker
-        let vc = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: true)
+        let vc = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
         vc.delegate = picker
         vc.allowsMultipleSelection = false
         DispatchQueue.main.async {
