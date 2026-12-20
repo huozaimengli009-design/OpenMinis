@@ -332,6 +332,13 @@ extension AIChatViewModel {
         // replaces it so the next request carries the new model's limits.
         var activeModel = ProviderConfigStore.shared.entry(for: entry.id)?.model ?? selectedModel
         UserDefaults.standard.set(activeModel.id, forKey: "persona.lastModelId")
+        if let lastUser = agentHistory.last(where: { $0.role == .user }) {
+            let text = lastUser.parts.compactMap { part -> String? in
+                if case .text(let s) = part { return s }
+                return nil
+            }.joined(separator: " ")
+            UserDefaults.standard.set(String(text.prefix(2000)), forKey: "persona.lastUserText")
+        }
         if let capFragment = activeModel.capabilityPromptFragment {
             userSystemPrompt += "\n\n" + capFragment
         }

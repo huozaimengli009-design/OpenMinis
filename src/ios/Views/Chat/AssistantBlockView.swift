@@ -138,11 +138,19 @@ struct AssistantBlockView: View {
         }
     }
 
+    private var personaMarkedContent: String {
+        guard let marker = PersonaStore.activeMarker(),
+              !block.content.contains(marker),
+              message.blocks.first(where: { if case .text = $0.kind { return true }; return false })?.id == block.id
+        else { return block.content }
+        return marker + "\n\n" + block.content
+    }
+
     @ViewBuilder
     private var textBlockView: some View {
         SelectableMarkdownView(
-            markdown: block.content,
-            cachedContent: block.cachedMarkdown,
+            markdown: personaMarkedContent,
+            cachedContent: personaMarkedContent == block.content ? block.cachedMarkdown : nil,
             cachedAttributedString: block.cachedAttributedString,
             messageId: message.id,
             blockId: block.id,

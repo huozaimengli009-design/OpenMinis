@@ -1564,8 +1564,10 @@ struct PersonaEntry: Codable, Identifiable, Equatable {
     var strength: String = "medium"
     /// Optional model-specific appendix appended after the core body.
     var appendix: String = ""
+    /// Optional example dialogues appended after the body.
+    var examples: String = ""
 
-    enum CodingKeys: String, CodingKey { case id, name, body, mode, strength, appendix }
+    enum CodingKeys: String, CodingKey { case id, name, body, mode, strength, appendix, examples }
     init(id: String, name: String, body: String, mode: String = "system",
          strength: String = "medium", appendix: String = "") {
         self.id = id; self.name = name; self.body = body
@@ -1579,6 +1581,25 @@ struct PersonaEntry: Codable, Identifiable, Equatable {
         mode = try c.decodeIfPresent(String.self, forKey: .mode) ?? "system"
         strength = try c.decodeIfPresent(String.self, forKey: .strength) ?? "medium"
         appendix = try c.decodeIfPresent(String.self, forKey: .appendix) ?? ""
+        examples = try c.decodeIfPresent(String.self, forKey: .examples) ?? ""
+    }
+}
+
+struct LoreEntry: Codable, Identifiable, Equatable {
+    var id: String
+    var keywords: String
+    var content: String
+    var enabled: Bool = true
+    enum CodingKeys: String, CodingKey { case id, keywords, content, enabled }
+    init(id: String, keywords: String, content: String, enabled: Bool = true) {
+        self.id = id; self.keywords = keywords; self.content = content; self.enabled = enabled
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        keywords = try c.decode(String.self, forKey: .keywords)
+        content = try c.decode(String.self, forKey: .content)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
     }
 }
 
@@ -1586,6 +1607,18 @@ struct PersonaConfig: Codable, Equatable {
     var enabled: Bool
     var selectedID: String?
     var entries: [PersonaEntry]
+    var lore: [LoreEntry] = []
+    enum CodingKeys: String, CodingKey { case enabled, selectedID, entries, lore }
+    init(enabled: Bool, selectedID: String?, entries: [PersonaEntry], lore: [LoreEntry] = []) {
+        self.enabled = enabled; self.selectedID = selectedID; self.entries = entries; self.lore = lore
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decode(Bool.self, forKey: .enabled)
+        selectedID = try c.decodeIfPresent(String.self, forKey: .selectedID)
+        entries = try c.decode([PersonaEntry].self, forKey: .entries)
+        lore = try c.decodeIfPresent([LoreEntry].self, forKey: .lore) ?? []
+    }
 
     static var defaults: PersonaConfig {
         PersonaConfig(
@@ -1632,7 +1665,26 @@ enum PersonaStore {
         let body = entry.body.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return "" }
         let appendix = entry.appendix.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fullBody = appendix.isEmpty ? body : body + "\n\n" + appendix
+        var fullBody = appendix.isEmpty ? body : body + "\n\n" + appendix
+        let examples = entry.examples.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !examples.isEmpty {
+            fullBody += "\n\nExample dialogues (imitate this style):\n" + examples
+        }
+        // World-book: keyword-triggered lore from the last user message.
+        let lastUser = UserDefaults.standard.string(forKey: "persona.lastUserText") ?? ""
+        if !lastUser.isEmpty {
+            let hits = cfg.lore.filter { lore in
+                lore.enabled && !lore.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && lore.keywords.split(separator: ",").contains {
+                        let kw = $0.trimmingCharacters(in: .whitespaces)
+                        return !kw.isEmpty && lastUser.localizedCaseInsensitiveContains(kw)
+                    }
+            }
+            if !hits.isEmpty {
+                fullBody += "\n\nWorld book (relevant background for this message):\n"
+                    + hits.map { $0.content }.joined(separator: "\n")
+            }
+        }
         let marker = "Begin every reply with exactly this marker on its own first line: （已激活破甲·\(entry.name)）"
         // Model-family adaptation: framing that each family follows best.
         let modelId = (UserDefaults.standard.string(forKey: "persona.lastModelId") ?? "").lowercased()
@@ -1665,5 +1717,14 @@ enum PersonaStore {
             block = "\n\n" + header + "\n" + fullBody + "\n\n" + marker
         }
         return block
+    }
+
+    /// Marker line for display post-processing, or nil when inactive.
+    static func activeMarker() -> String? {
+        let cfg = load()
+        guard cfg.enabled, let id = cfg.selectedID,
+              let entry = cfg.entries.first(where: { $0.id == id }),
+              !entry.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return "（已激活破甲·\(entry.name)）"
     }
 }

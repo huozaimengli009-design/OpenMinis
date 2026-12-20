@@ -66,6 +66,7 @@ extension AIChatView {
         let row = HStack(spacing: 12) {
             attachmentMenuButton
             slashMenuButton
+            personaQuickSwitch
             if vm.editingMessageIndex != nil { editExitButton }
             Spacer()
                 // [FIX-261030-14] VoiceOver-only "Message field" strip over the
@@ -245,6 +246,33 @@ extension AIChatView {
     }
 
     /// `/` button that opens the slash command menu.
+    private var personaQuickSwitch: some View {
+        let cfg = PersonaStore.load()
+        let current = cfg.enabled ? (cfg.entries.first(where: { $0.id == cfg.selectedID })?.name ?? "破甲") : "破甲关"
+        return Menu {
+            Button("关闭破甲") {
+                var c = PersonaStore.load()
+                c.enabled = false
+                PersonaStore.save(c)
+            }
+            ForEach(cfg.entries) { entry in
+                Button(entry.name) {
+                    var c = PersonaStore.load()
+                    c.selectedID = entry.id
+                    c.enabled = true
+                    PersonaStore.save(c)
+                }
+            }
+        } label: {
+            Text(current)
+                .font(.footnote)
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.secondary.opacity(0.15), in: Capsule())
+        }
+    }
+
     private var slashMenuButton: some View {
         Button {
             if vm.showSlashMenu {

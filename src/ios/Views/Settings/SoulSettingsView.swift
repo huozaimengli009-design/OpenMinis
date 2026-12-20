@@ -592,6 +592,8 @@ struct PersonaSettingsView: View {
     @State private var editing: PersonaEntry? = nil
     @State private var showingImporter = false
     @State private var showingExporter = false
+    @State private var showingPreview = false
+    @State private var editingLore: LoreEntry? = nil
     @State private var importMessage: String? = nil
 
     var body: some View {
@@ -658,6 +660,41 @@ struct PersonaSettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Button {
+                    showingPreview = true
+                } label: {
+                    Label("注入预览", systemImage: "eye")
+                }
+            }
+            Section("世界书（关键词触发）") {
+                ForEach(config.lore) { lore in
+                    Button {
+                        editingLore = lore
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(lore.keywords.isEmpty ? "（未填关键词）" : lore.keywords)
+                                .foregroundStyle(.primary)
+                            Text(lore.content.isEmpty ? "内容为空" : String(lore.content.prefix(40)))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .onDelete { offsets in
+                    config.lore.remove(atOffsets: offsets)
+                    persist()
+                }
+                Button {
+                    let e = LoreEntry(id: UUID().uuidString, keywords: "", content: "")
+                    config.lore.append(e)
+                    persist()
+                    editingLore = e
+                } label: {
+                    Label("新增词条", systemImage: "plus.circle")
+                }
+                Text("聊天提到关键词（逗号分隔）时，这条内容才注入，不占平时额度。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button {
                     let e = PersonaEntry(id: UUID().uuidString, name: "新思维", body: "")
                     config.entries.append(e)
                     persist()
@@ -673,6 +710,26 @@ struct PersonaSettingsView: View {
                       allowedContentTypes: [.plainText, .text, .json, UTType(filenameExtension: "md") ?? .plainText],
                       allowsMultipleSelection: true) { result in
             importFiles(result)
+        }
+        .sheet(isPresented: $showingPreview) {
+            NavigationStack {
+                ScrollView {
+                    Text(PersonaStore.injectionBlock().isEmpty ? "当前没有注入（总开关关、未选档或正文为空）。" : PersonaStore.injectionBlock())
+                        .font(.footnote)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                        .textSelection(.enabled)
+                }
+                .navigationTitle("注入预览")
+            }
+        }
+        .sheet(item: $editingLore) { lore in
+            LoreEntryEditor(entry: lore) { updated in
+                if let i = config.lore.firstIndex(where: { $0.id == updated.id }) {
+                    config.lore[i] = updated
+                }
+                persist()
+            }
         }
         .fileExporter(isPresented: $showingExporter,
                       document: PersonaExportDocument(config: config),
@@ -787,6 +844,10 @@ struct PersonaEntryEditor: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
+                Section("示例对话（可选，模型模仿这个风格）") {
+                    TextEditor(text: $entry.examples)
+                        .frame(minHeight: 100)
+                }
                 Section("模型适配段（可选，拼在正文后面）") {
                     TextEditor(text: $entry.appendix)
                         .frame(minHeight: 80)
@@ -821,5 +882,40 @@ struct PersonaExportDocument: FileDocument {
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try enc.encode(config)
         return FileWrapper(regularFileWithContents: data)
+    }
+}
+
+
+struct LoreEntryEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var entry: LoreEntry
+    var onSave: (LoreEntry) -> Void
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("关键词（逗号分隔）") {
+                    TextField("例如：爬虫,抓取,逆向", text: $entry.keywords)
+                }
+                Section("内容（提到关键词时注入）") {
+                    TextEditor(text: $entry.content)
+                        .frame(minHeight: 180)
+                }
+                Section {
+                    Toggle("启用", isOn: $entry.enabled)
+                }
+            }
+            .navigationTitle("编辑词条")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        onSave(entry)
+                        dismiss()
+                    }
+                }
+            }
+        }
     }
 }

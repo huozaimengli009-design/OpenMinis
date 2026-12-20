@@ -263,10 +263,11 @@ struct SettingsSheet: View {
                                 .background(.orange, in: Circle())
                         }
                     }
-                    if #available(iOS 17.0, *) {
+                    if false, #available(iOS 17.0, *) {
                         NavigationLink {
                             // v2 is the default sync engine; legacy v1
                             // settings page is unreachable from here.
+                            // Hidden in self-signed build: no iCloud entitlement.
                             CloudSyncSettingsV2View()
                         } label: {
                             Label {
