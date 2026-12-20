@@ -463,7 +463,11 @@ final class CloudSyncEngine: ObservableObject {
         self.sessionCacheDir = library.appendingPathComponent("MinisChat/sync_etag_cache")
         self.globalEtagCacheURL = library.appendingPathComponent("MinisChat/sync_etag_global.plist")
         try? FileManager.default.createDirectory(at: sessionCacheDir, withIntermediateDirectories: true)
-        self.isEnabled = UserDefaults.standard.bool(forKey: "cloudSync.enabled")
+        // Self-signed build has no iCloud entitlement; enabling sync crashes
+        // in CKSyncEngine and the persisted flag then crash-loops on launch.
+        // Force it off regardless of the stored preference.
+        self.isEnabled = false
+        UserDefaults.standard.set(false, forKey: "cloudSync.enabled")
 
         let ud = UserDefaults.standard
         // [FIX-261019-19] Before the first unlock UserDefaults reads as empty:
@@ -580,6 +584,8 @@ final class CloudSyncEngine: ObservableObject {
     }
 
     func start() async {
+        // No iCloud entitlement in the self-signed build: never start.
+        if isEnabled { isEnabled = false }
         guard isEnabled else {
             syncStatus = .disabled
             return
