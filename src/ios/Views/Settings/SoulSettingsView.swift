@@ -651,7 +651,7 @@ struct PersonaSettingsView: View {
             }
         }
         .navigationTitle("思维/人设")
-        .onChange(of: config.enabled) { _, _ in persist() }
+        .onChange(of: config.enabled) { _ in persist() }
         .sheet(item: $editing) { entry in
             PersonaEntryEditor(entry: entry) { updated in
                 if let i = config.entries.firstIndex(where: { $0.id == updated.id }) {
