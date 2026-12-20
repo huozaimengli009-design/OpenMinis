@@ -82,9 +82,6 @@ echo "App: $APP"
 test -n "$APP"
 mkdir -p "$RUNNER_TEMP/Payload"
 cp -R "$APP" "$RUNNER_TEMP/Payload/"
-# Strip app extensions: their App Group entitlement cannot be granted by
-# the self-signing profile and may poison the document picker grant flow.
-rm -rf "$RUNNER_TEMP/Payload/"*.app/PlugIns "$RUNNER_TEMP/Payload/"*.app/Extensions
 cd "$RUNNER_TEMP"
 zip -qry Minis-unsigned.ipa Payload
 ls -lh Minis-unsigned.ipa

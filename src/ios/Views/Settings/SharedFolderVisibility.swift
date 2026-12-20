@@ -6,7 +6,7 @@
 //  (shared / skills / memory) should appear in the iOS Files app.
 //  Both the main app process and the FileProvider extension read this.
 //
-//  Backing store: App Group UserDefaults (`group.com.zhixing.minis`) so
+//  Backing store: App Group UserDefaults (`group.6e6ca4d0825b2fdf.1`) so
 //  the FileProvider extension sees the same state as the main app.
 //
 //  Semantics:
@@ -23,7 +23,7 @@ enum SharedFolderVisibility {
     /// Must match FileProviderExtension.topLevelSubdirs.
     static let allFolderNames: [String] = ["shared", "skills", "memory"]
 
-    private static let appGroupID = "group.com.zhixing.minis"
+    private static let appGroupID = "group.6e6ca4d0825b2fdf.1"
     private static let userDefaultsKeyPrefix = "fileProviderVisible."
 
     private static var store: UserDefaults {

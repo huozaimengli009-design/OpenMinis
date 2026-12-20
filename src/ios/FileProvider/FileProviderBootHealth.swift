@@ -61,7 +61,7 @@ enum FileProviderBootHealth {
     /// costs nothing, while a genuine loop is caught within three app launches.
     static let tripThreshold = 3
 
-    private static let appGroupId = "group.com.zhixing.minis"
+    private static let appGroupId = "group.6e6ca4d0825b2fdf.1"
     private static let fileName = "fp-boot-health.plist"
 
     private struct State: Codable {
