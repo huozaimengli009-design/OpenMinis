@@ -327,6 +327,13 @@ extension AIChatViewModel {
         // [T-subagent-termination] The closing request was sent in this run (once).
         var helperClosingNudgeSent = false
 
+        if let lastUser = agentHistory.last(where: { $0.role == .user }) {
+            let text = lastUser.parts.compactMap { part -> String? in
+                if case .text(let s) = part { return s }
+                return nil
+            }.joined(separator: " ")
+            UserDefaults.standard.set(String(text.prefix(2000)), forKey: "persona.lastUserText")
+        }
         var userSystemPrompt = baseSystemPrompt
         // `var` for [T-ios-switch-model-next-request]: a mid-turn model switch
         // replaces it so the next request carries the new model's limits.
