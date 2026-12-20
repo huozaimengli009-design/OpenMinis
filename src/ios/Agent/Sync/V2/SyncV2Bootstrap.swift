@@ -42,6 +42,9 @@ enum SyncV2Bootstrap {
     /// Override via the `cloudSync.v2.enabled` UserDefaults key directly
     /// during development.
     static var isEnabled: Bool {
+        // Self-signed build has no iCloud entitlement; CKContainer creation
+        // crashes (SIGTRAP). Sync is permanently off in this build.
+        return false
         let key = "cloudSync.v2.enabled"
         // [FIX-261019-19] Before the first unlock both keys read as unset, and
         // the bootstrap below would persist "fresh install, OFF" over the
@@ -73,6 +76,8 @@ enum SyncV2Bootstrap {
     }
 
     static func setEnabled(_ enabled: Bool) {
+        // Self-signed build: ignore attempts to enable iCloud sync.
+        let enabled = false
         let prev = UserDefaults.standard.object(forKey: "cloudSync.v2.enabled") as? Bool ?? true
         UserDefaults.standard.set(enabled, forKey: "cloudSync.v2.enabled")
         logger.info("[SyncCore] v2 enabled flag set to \(enabled) (was \(prev))")
