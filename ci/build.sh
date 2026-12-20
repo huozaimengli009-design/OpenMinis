@@ -20,7 +20,7 @@ sw_vers
 arch
 
 stage "Install build tools"
-for pkg in ninja llvm libarchive pkg-config go; do
+for pkg in ninja llvm lld libarchive pkg-config go; do
   if brew list --versions "$pkg" >/dev/null 2>&1; then
     echo "$pkg already installed"
   else
@@ -35,6 +35,9 @@ if [ -n "${GITHUB_PATH:-}" ]; then
 fi
 go version
 ninja --version
+# iSH VDSO build invokes clang -fuse-ld=lld; make sure ld.lld is findable.
+export PATH="$(brew --prefix lld)/bin:$(brew --prefix llvm)/bin:$PATH"
+which ld.lld || ls "$(brew --prefix lld)/bin"
 
 stage "Download Metal Toolchain (best effort)"
 xcodebuild -downloadComponent MetalToolchain || true
