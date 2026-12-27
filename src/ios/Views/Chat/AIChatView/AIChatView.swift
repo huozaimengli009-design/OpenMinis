@@ -693,6 +693,9 @@ struct AIChatView: View {
         AnyView(ZStack {
             // [INV-261110-02] A (minimal): main-thread stack headroom here, new lows only.
             let _ = MainStackHeadroom.note("chat-body")
+            #if os(iOS)
+            ZhixingChatBackgroundView()
+            #endif
             // Messages — floating tool preview overlaid at bottom
             // [T-error-banner-under-navbar] The error banner and transient
             // notice used to sit in a top inset HERE, inside the content that
@@ -974,6 +977,9 @@ struct AIChatView: View {
 
             // Full-screen kernel boot overlay
             kernelBootOverlay
+            #if os(iOS)
+            ZhixingDesktopPetView()
+            #endif
         })
         .background(ChatColors.background)
         .onDrop(of: [.image, .movie, .fileURL, .data], isTargeted: $isDropTargeted) { providers in
