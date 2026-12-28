@@ -17,9 +17,6 @@ struct ProxyAdapter: Identifiable, Hashable {
     let overviewPaths: [String]
     let startCommand: String
     let stopCommand: String
-    let quotaFields: [String]
-    let checkinFields: [String]
-    let expiryFields: [String]
     let fallbackNote: String
 
     var baseURL: URL { URL(string: "http://127.0.0.1:\(port)")! }
@@ -34,19 +31,13 @@ enum ProxyPoolCatalog {
               overviewPaths: ["/panel/api/overview", "/api/overview", "/overview"],
               startCommand: "sh /var/minis/shared/start-all.sh",
               stopCommand: "pkill -f '[t]w2api' || true",
-              quotaFields: ["points", "credit", "quota", "balance"],
-              checkinFields: ["checked_in", "checkedIn", "checkin", "signed"],
-              expiryFields: ["expire", "expiry", "expires_at", "valid_until"],
               fallbackNote: "快过期积分优先；403/503 进入冷却并切 WorkBuddy。"),
         .init(id: "workbuddy", name: "WorkBuddy", port: 8317, priority: 2, installedByDefault: true,
               loginKind: "微信扫码", loginGuide: "登录失效时在 Minis 终端运行网关 login 命令并扫码；凭证只留本机。",
               panelPath: "/", healthPath: "/v1/models",
-              overviewPaths: ["/panel/api/overview", "/api/overview", "/overview", "/v1/usage"],
+              overviewPaths: ["/panel/api/overview", "/api/overview", "/overview", "/api/quota", "/api/usage", "/v1/usage"],
               startCommand: "sh /var/minis/shared/start-all.sh",
               stopCommand: "pkill -f '[w]orkbuddy-gateway' || true",
-              quotaFields: ["quota", "credit", "points", "balance", "remaining"],
-              checkinFields: ["checked_in", "checkedIn", "checkin", "signed"],
-              expiryFields: ["expire", "expiry", "expires_at", "valid_until"],
               fallbackNote: "当前主力；无可用账号时切救援服务商。"),
         preset("minimax-code", "MiniMax Code", 7871, 3, "设备码", "启用后安装已审计网关，再用设备码登录。"),
         preset("qoder-cn", "Qoder CN", 7872, 4, "设备码", "启用后先核实免费额度，再安装网关并设备码登录。"),
@@ -66,9 +57,6 @@ enum ProxyPoolCatalog {
               overviewPaths: ["/panel/api/overview", "/api/overview", "/overview"],
               startCommand: "sh /var/minis/shared/proxy-pool/\(id)/start.sh",
               stopCommand: "sh /var/minis/shared/proxy-pool/\(id)/stop.sh",
-              quotaFields: ["quota", "points", "credit", "balance", "remaining"],
-              checkinFields: ["checked_in", "checkedIn", "checkin", "signed"],
-              expiryFields: ["expire", "expiry", "expires_at", "valid_until"],
               fallbackNote: "预设已写入，默认关闭；启用后才安装网关和登录账号。")
     }
 }
@@ -133,8 +121,11 @@ struct ProxyStatus {
     var online = false
     var detail = "未检查"
     var quota = "—"
+    var quotaTitle = "额度/积分"
     var checkin = "—"
     var expiry = "—"
+    var expiryTitle = "到期"
+    var sourceNote = ""
     var httpCode: Int?
 }
 
@@ -212,6 +203,8 @@ final class ProxyPoolViewModel: ObservableObject {
 
     private func fetchStatus(_ adapter: ProxyAdapter) async -> ProxyStatus {
         var status = ProxyStatus()
+        status.quotaTitle = adapter.id == "traework" ? "当前/总积分" : "剩余额度"
+        status.expiryTitle = adapter.id == "traework" ? "将到期" : "到期"
         let health = await request(adapter, path: adapter.healthPath)
         status.httpCode = health.code
         status.online = health.code == 200
@@ -221,13 +214,62 @@ final class ProxyPoolViewModel: ObservableObject {
         for path in adapter.overviewPaths {
             let result = await request(adapter, path: path)
             guard result.code == 200, let data = result.data,
-                  let object = try? JSONSerialization.jsonObject(with: data) else { continue }
-            status.quota = Self.findValue(object, keys: adapter.quotaFields) ?? status.quota
-            status.checkin = Self.findValue(object, keys: adapter.checkinFields) ?? status.checkin
-            status.expiry = Self.findValue(object, keys: adapter.expiryFields) ?? status.expiry
-            if status.quota != "—" || status.checkin != "—" { break }
+                  let object = try? JSONSerialization.jsonObject(with: data),
+                  let root = object as? [String: Any] else { continue }
+            if Self.applyExactStatus(root, adapterId: adapter.id, to: &status) {
+                status.sourceNote = "实时接口 · \(Self.timeText(Date()))"
+                break
+            }
+        }
+
+        // WorkBuddy's public gateway may expose models only; quota then comes
+        // from the local hub snapshot, explicitly labelled with its time.
+        if adapter.id == "workbuddy", status.quota == "—" || status.checkin == "—" {
+            if let snapshot = await fetchHubSnapshot() {
+                var snapStatus = status
+                if Self.applyExactStatus(snapshot.root, adapterId: adapter.id, to: &snapStatus, snapshot: true) {
+                    if status.quota == "—" { status.quota = snapStatus.quota }
+                    if status.checkin == "—" { status.checkin = snapStatus.checkin }
+                    if status.expiry == "—" { status.expiry = snapStatus.expiry }
+                    let models = snapStatus.sourceNote
+                    status.sourceNote = "本地快照 · \(Self.timeText(snapshot.date))" + (models.isEmpty ? "" : " · \(models)")
+                }
+            }
+        }
+        if status.sourceNote.isEmpty, status.online {
+            status.sourceNote = "仅确认在线，额度接口未返回"
         }
         return status
+    }
+
+    private func fetchHubSnapshot() async -> (root: [String: Any], date: Date)? {
+        // Refresh is best-effort and local-only; never let it block reading
+        // the existing snapshot, and never involve a model or credentials.
+        _ = try? await ProxyPoolRuntime.runShell(
+            "[ -f /var/minis/shared/hub/refresh.sh ] && sh /var/minis/shared/hub/refresh.sh >/dev/null 2>&1 || true",
+            timeout: 20)
+        let command = """
+        f=/var/minis/shared/hub/data/hub_data.json
+        [ -f "$f" ] || exit 1
+        echo "__MTIME__=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null || echo 0)"
+        cat "$f"
+        """
+        guard let output = try? await ProxyPoolRuntime.runShell(command, timeout: 20),
+              let newline = output.firstIndex(of: "\n") else { return nil }
+        let first = String(output[..<newline])
+        let jsonText = String(output[output.index(after: newline)...])
+        guard let data = jsonText.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              let root = object as? [String: Any] else { return nil }
+        var date: Date?
+        if let raw = Self.exactValue(in: [root], keys: ["updatedAt", "fetchedAt", "timestamp", "time", "updated_at", "fetched_at"]) {
+            date = Self.parseDate(raw)
+        }
+        if date == nil, first.hasPrefix("__MTIME__="),
+           let epoch = TimeInterval(first.dropFirst("__MTIME__=".count)), epoch > 0 {
+            date = Date(timeIntervalSince1970: epoch)
+        }
+        return (root, date ?? Date())
     }
 
     private func request(_ adapter: ProxyAdapter, path: String) async -> (code: Int?, data: Data?) {
@@ -241,26 +283,247 @@ final class ProxyPoolViewModel: ObservableObject {
         } catch { return (nil, nil) }
     }
 
-    private static func findValue(_ object: Any, keys: [String]) -> String? {
-        if let dict = object as? [String: Any] {
-            for (key, value) in dict {
-                let lower = key.lowercased()
-                if keys.contains(where: { lower.contains($0.lowercased()) }),
-                   !(value is [String: Any]), !(value is [Any]) {
-                    if let bool = value as? Bool { return bool ? "已签到" : "未签到" }
-                    return "\(value)"
+    // MARK: Exact-field parsing (deterministic; no substring field guessing)
+
+    private static let containerKeys = ["data", "overview", "summary", "result", "account", "domestic", "cn", "pool", "usage", "quota"]
+    private static let accountArrayKeys = ["accounts", "accountList", "domesticAccounts", "cnAccounts", "items", "list"]
+
+    private static func applyExactStatus(_ root: [String: Any], adapterId: String,
+                                         to status: inout ProxyStatus, snapshot: Bool = false) -> Bool {
+        // Hub snapshots may nest each platform under its own exact key.
+        let scoped: [String: Any]
+        if snapshot, adapterId == "workbuddy" {
+            scoped = (root["workbuddy"] as? [String: Any])
+                ?? (root["workBuddy"] as? [String: Any])
+                ?? (root["wb"] as? [String: Any])
+                ?? root
+        } else if snapshot, adapterId == "traework" {
+            scoped = (root["traework"] as? [String: Any])
+                ?? (root["traeWork"] as? [String: Any])
+                ?? (root["trae"] as? [String: Any])
+                ?? root
+        } else {
+            scoped = root
+        }
+
+        let summaries = summaryRecords(scoped)
+        let accounts = accountRecords(scoped)
+        var found = false
+
+        if adapterId == "traework" {
+            let current = exactNumber(accounts: accounts, summaries: summaries,
+                keys: ["credits", "currentCredits", "creditBalance", "remainingCredits", "points", "currentPoints", "remainingPoints", "balance"])
+            let total = exactNumber(accounts: accounts, summaries: summaries,
+                keys: ["totalCredits", "creditsTotal", "totalPoints", "pointsTotal", "quotaTotal", "totalQuota"])
+            let expiring = exactNumber(accounts: accounts, summaries: summaries,
+                keys: ["expireCredits", "expiringCredits", "creditsExpiring", "expiringSoonCredits", "expirePoints", "expiringPoints", "pointsExpiring"])
+            if let current {
+                status.quota = total.map { "\(numberText(current))/\(numberText($0))" } ?? numberText(current)
+                found = true
+            }
+            if let expiring {
+                var text = numberText(expiring)
+                if let date = exactDate(accounts: accounts, summaries: summaries,
+                    keys: ["expireAt", "expiresAt", "expiryAt", "expireTime", "creditsExpireAt", "pointsExpireAt", "expireDate"]) {
+                    text += " · \(dateText(date))"
+                }
+                status.expiry = text
+                found = true
+            }
+        } else {
+            let remaining = exactNumber(accounts: accounts, summaries: summaries,
+                keys: ["quotaRemaining", "remainingQuota", "quota", "remaining", "credits", "balance", "points"])
+            let total = exactNumber(accounts: accounts, summaries: summaries,
+                keys: ["quotaTotal", "totalQuota", "quotaLimit", "totalCredits", "totalPoints"])
+            if let remaining {
+                status.quota = total.map { "\(numberText(remaining))/\(numberText($0))" } ?? numberText(remaining)
+                found = true
+            }
+            if let date = exactDate(accounts: accounts, summaries: summaries,
+                keys: ["quotaExpireAt", "quotaExpiresAt", "expireAt", "expiresAt", "expiryAt", "validUntil", "tokenExpiresAt"]) {
+                status.expiry = dateText(date)
+                found = true
+            }
+            if snapshot, let models = exactNumber(accounts: [], summaries: summaries, keys: ["models", "modelCount"]) {
+                status.sourceNote = "\(numberText(models)) 模型"
+            }
+        }
+
+        if let checkin = exactCheckin(accounts: accounts, summaries: summaries) {
+            var text = checkin
+            if let next = exactDate(accounts: accounts, summaries: summaries,
+                keys: ["nextCheckinAt", "nextCheckInAt", "nextCheckinTime", "nextCheckInTime", "nextSignAt", "nextSignTime"]) {
+                text += " · 下次 \(dateText(next))"
+            }
+            status.checkin = text
+            found = true
+        }
+        return found
+    }
+
+    private static func summaryRecords(_ root: [String: Any]) -> [[String: Any]] {
+        var records = [root]
+        for key in containerKeys {
+            if let dict = root[key] as? [String: Any] {
+                records.append(dict)
+                for nestedKey in containerKeys {
+                    if let nested = dict[nestedKey] as? [String: Any] { records.append(nested) }
                 }
             }
-            for value in dict.values {
-                if let found = findValue(value, keys: keys) { return found }
+        }
+        return records
+    }
+
+    private static func accountRecords(_ root: [String: Any]) -> [[String: Any]] {
+        var records: [[String: Any]] = []
+        func collect(from dict: [String: Any], depth: Int) {
+            guard depth <= 3 else { return }
+            for key in accountArrayKeys {
+                if let array = dict[key] as? [Any] {
+                    records.append(contentsOf: array.compactMap { $0 as? [String: Any] })
+                }
             }
-        } else if let array = object as? [Any] {
-            for value in array {
-                if let found = findValue(value, keys: keys) { return found }
+            for key in containerKeys {
+                if let nested = dict[key] as? [String: Any] { collect(from: nested, depth: depth + 1) }
+            }
+        }
+        collect(from: root, depth: 0)
+        return records
+    }
+
+    private static func exactValue(in records: [[String: Any]], keys: [String]) -> Any? {
+        for key in keys {
+            for record in records {
+                if let value = record[key], !(value is NSNull) { return value }
             }
         }
         return nil
     }
+
+    private static func exactNumber(accounts: [[String: Any]], summaries: [[String: Any]], keys: [String]) -> Double? {
+        // Account-level values win and are summed across accounts; summary
+        // totals are only a fallback, so the two layers never double-count.
+        for key in keys {
+            let values = accounts.compactMap { number($0[key]) }
+            if !values.isEmpty { return values.reduce(0, +) }
+        }
+        for key in keys {
+            for record in summaries {
+                if let value = number(record[key]) { return value }
+            }
+        }
+        return nil
+    }
+
+    private static func exactDate(accounts: [[String: Any]], summaries: [[String: Any]], keys: [String]) -> Date? {
+        for key in keys {
+            let dates = accounts.compactMap { $0[key].flatMap(parseDate) }
+            if let earliest = dates.min() { return earliest }
+        }
+        for key in keys {
+            for record in summaries {
+                if let raw = record[key], let date = parseDate(raw) { return date }
+            }
+        }
+        return nil
+    }
+
+    private static func exactCheckin(accounts: [[String: Any]], summaries: [[String: Any]]) -> String? {
+        let boolKeys = ["checkedIn", "checked_in", "checkinDone", "checkInDone", "hasCheckedIn", "signedIn", "isCheckedIn"]
+        for key in boolKeys {
+            let values = accounts.compactMap { bool($0[key]) }
+            if !values.isEmpty {
+                let done = values.filter { $0 }.count
+                if values.count == 1 { return done == 1 ? "已签到" : "未签到" }
+                return done == values.count ? "已签到" : "\(done)/\(values.count) 已签"
+            }
+        }
+        for key in boolKeys {
+            for record in summaries {
+                if let value = bool(record[key]) { return value ? "已签到" : "未签到" }
+            }
+        }
+        let statusKeys = ["checkinStatus", "checkInStatus", "checkin", "checkIn", "signStatus"]
+        for key in statusKeys {
+            for record in accounts + summaries {
+                guard let raw = record[key] else { continue }
+                if let value = bool(raw) { return value ? "已签到" : "未签到" }
+                if let text = raw as? String {
+                    let lower = text.lowercased()
+                    if ["success", "done", "checked", "signed", "ok", "已签到", "完成"].contains(lower) { return "已签到" }
+                    if ["pending", "todo", "unchecked", "unsigned", "未签到"].contains(lower) { return "未签到" }
+                    if !text.isEmpty, text.count <= 12 { return text }
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func number(_ value: Any?) -> Double? {
+        guard let value, !(value is NSNull), bool(value) == nil else { return nil }
+        if let number = value as? NSNumber { return number.doubleValue }
+        if let text = value as? String { return Double(text.trimmingCharacters(in: .whitespaces)) }
+        return nil
+    }
+
+    private static func bool(_ value: Any?) -> Bool? {
+        guard let value, !(value is NSNull) else { return nil }
+        if CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID() {
+            return (value as? NSNumber)?.boolValue
+        }
+        if let text = value as? String {
+            switch text.lowercased() {
+            case "true", "yes": return true
+            case "false", "no": return false
+            default: return nil
+            }
+        }
+        return nil
+    }
+
+    private static func parseDate(_ value: Any) -> Date? {
+        if let number = number(value) {
+            // Seconds or milliseconds since epoch; reject implausible values.
+            let seconds = number > 10_000_000_000 ? number / 1000 : number
+            guard seconds > 946_684_800, seconds < 4_102_444_800 else { return nil }
+            return Date(timeIntervalSince1970: seconds)
+        }
+        guard let text = value as? String else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        // Go zero time means "no date recorded", never a real expiry.
+        if trimmed.hasPrefix("0001-01-01") || trimmed.isEmpty { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = iso.date(from: trimmed) { return date }
+        iso.formatOptions = [.withInternetDateTime]
+        if let date = iso.date(from: trimmed) { return date }
+        for format in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"] {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+            formatter.dateFormat = format
+            if let date = formatter.date(from: trimmed) { return date }
+        }
+        return nil
+    }
+
+    private static func numberText(_ value: Double) -> String {
+        if value == value.rounded() { return String(Int(value)) }
+        var text = String(format: "%.2f", value)
+        while text.hasSuffix("0") { text.removeLast() }
+        if text.hasSuffix(".") { text.removeLast() }
+        return text
+    }
+
+    private static func dateText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "MM-dd HH:mm"
+        return formatter.string(from: date)
+    }
+
+    private static func timeText(_ date: Date) -> String { dateText(date) }
 }
 
 // MARK: - View (one-screen, large targets, presets folded)
@@ -359,9 +622,12 @@ struct ProxyPoolView: View {
                 Text("\(adapter.port) · \(status.detail)").font(.subheadline).foregroundStyle(.secondary)
             }
             HStack(spacing: 16) {
-                metric("额度/积分", status.quota)
+                metric(status.quotaTitle, status.quota)
                 metric("签到", status.checkin)
-                metric("到期", status.expiry)
+                metric(status.expiryTitle, status.expiry)
+            }
+            if !status.sourceNote.isEmpty {
+                Text(status.sourceNote).font(.caption).foregroundStyle(.secondary)
             }
             if let until = vm.cooldownUntil[adapter.id], until > Date() {
                 HStack {
@@ -428,7 +694,7 @@ struct ProxyPoolView: View {
     private func exportDiagnostic() {
         let statusLines = ProxyPoolCatalog.adapters.map { adapter in
             let s = vm.statuses[adapter.id]
-            return "\(adapter.name) port=\(adapter.port) online=\(s?.online ?? false) http=\(s?.httpCode.map(String.init) ?? "-") quota=\(s?.quota ?? "-") checkin=\(s?.checkin ?? "-")"
+            return "\(adapter.name) port=\(adapter.port) online=\(s?.online ?? false) http=\(s?.httpCode.map(String.init) ?? "-") quota=\(s?.quota ?? "-") checkin=\(s?.checkin ?? "-") expiry=\(s?.expiry ?? "-") source=\(s?.sourceNote ?? "-")"
         }.joined(separator: "\n")
         let text = ProxyPoolRuntime.redact("""
         Minis知行版反代诊断包
