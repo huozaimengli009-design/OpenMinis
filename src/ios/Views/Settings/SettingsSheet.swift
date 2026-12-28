@@ -74,6 +74,13 @@ struct SettingsSheet: View {
                     }
 
                     NavigationLink {
+                        ProxyPoolView()
+                    } label: {
+                        Label("反代号池", systemImage: "bolt.circle.fill")
+                            .font(.headline)
+                    }
+
+                    NavigationLink {
                         UsageStatsView()
                     } label: {
                         Label("Token Usage", systemImage: "chart.line.uptrend.xyaxis.circle.fill")

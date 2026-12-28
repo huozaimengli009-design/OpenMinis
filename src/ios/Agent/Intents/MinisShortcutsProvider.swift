@@ -60,6 +60,15 @@ struct MinisShortcutsProvider: AppShortcutsProvider {
             systemImageName: "sparkles"
         )
         AppShortcut(
+            intent: StartProxyIntent(),
+            phrases: [
+                "Start \(.applicationName) proxy",
+                "启动\(.applicationName)反代",
+            ],
+            shortTitle: "启动反代",
+            systemImageName: "bolt.fill"
+        )
+        AppShortcut(
             intent: QuickTaskIntent(),
             phrases: [
                 "Run a \(.applicationName) quick task",

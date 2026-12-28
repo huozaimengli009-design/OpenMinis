@@ -479,6 +479,8 @@
 		E5SD00009 /* ShortcutRunTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5SD00019 /* ShortcutRunTracker.swift */; };
 		E5SDS0001 /* SessionDeletionSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5SDS0011 /* SessionDeletionSupport.swift */; };
 		E5SEV0001 /* SaveEnvVarIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5SEV0011 /* SaveEnvVarIntent.swift */; };
+		E5PRX0001 /* StartProxyIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5PRX0011 /* StartProxyIntent.swift */; };
+		E5PRX0002 /* ProxyPoolView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5PRX0012 /* ProxyPoolView.swift */; };
 		E5SHV0001 /* SharedFolderVisibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5SHV0101 /* SharedFolderVisibility.swift */; };
 		E5SHV0002 /* SharedFolderVisibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5SHV0101 /* SharedFolderVisibility.swift */; };
 		E5SHV0003 /* SharedFoldersSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5SHV0103 /* SharedFoldersSettingsView.swift */; };
@@ -1361,6 +1363,8 @@
 		E5SD00019 /* ShortcutRunTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutRunTracker.swift; sourceTree = "<group>"; };
 		E5SDS0011 /* SessionDeletionSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionDeletionSupport.swift; sourceTree = "<group>"; };
 		E5SEV0011 /* SaveEnvVarIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveEnvVarIntent.swift; sourceTree = "<group>"; };
+		E5PRX0011 /* StartProxyIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartProxyIntent.swift; sourceTree = "<group>"; };
+		E5PRX0012 /* ProxyPoolView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProxyPoolView.swift; sourceTree = "<group>"; };
 		E5SHV0101 /* SharedFolderVisibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedFolderVisibility.swift; sourceTree = "<group>"; };
 		E5SHV0103 /* SharedFoldersSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedFoldersSettingsView.swift; sourceTree = "<group>"; };
 		E5SHV0104 /* MountDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MountDetailView.swift; sourceTree = "<group>"; };
@@ -2356,6 +2360,7 @@
 				E5T000011 /* SessionEntity.swift */,
 				E5T000012 /* ListSessionsIntent.swift */,
 				E5SEV0011 /* SaveEnvVarIntent.swift */,
+				E5PRX0011 /* StartProxyIntent.swift */,
 				E5T000013 /* SendPromptIntent.swift */,
 				E5T0000A2 /* AskMinisIntent.swift */,
 				E5F200016 /* ModelSelectionEntity.swift */,
@@ -2786,6 +2791,7 @@
 				E5SHV0104 /* MountDetailView.swift */,
 				E5SOUL102 /* SoulSettingsView.swift */,
 				E5CVSET0000000000000A011 /* SettingsSheet.swift */,
+				E5PRX0012 /* ProxyPoolView.swift */,
 				E5CVSET0000000000000A012 /* AppearanceSettingsView.swift */,
 				E5SCH0014 /* HelperSettingsView.swift */,
 				E5TLS0011 /* ToolsSettingsView.swift */,
@@ -3434,6 +3440,7 @@
 				E5T000001 /* SessionEntity.swift in Sources */,
 				E5T000002 /* ListSessionsIntent.swift in Sources */,
 				E5SEV0001 /* SaveEnvVarIntent.swift in Sources */,
+				E5PRX0001 /* StartProxyIntent.swift in Sources */,
 				E5T000003 /* SendPromptIntent.swift in Sources */,
 				E5T0000A1 /* AskMinisIntent.swift in Sources */,
 				E5F200006 /* ModelSelectionEntity.swift in Sources */,
@@ -3679,6 +3686,7 @@
 				E5SOUL001 /* SoulStore.swift in Sources */,
 				E5SOUL002 /* SoulSettingsView.swift in Sources */,
 				E5CVSET0000000000000A001 /* SettingsSheet.swift in Sources */,
+				E5PRX0002 /* ProxyPoolView.swift in Sources */,
 				E5CVSET0000000000000A002 /* AppearanceSettingsView.swift in Sources */,
 				E5LOCK002 /* FaceIDProtectionSettingsView.swift in Sources */,
 				E5LOCK003 /* AppLockOverlay.swift in Sources */,
