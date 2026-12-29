@@ -697,18 +697,6 @@ final class ProxyPoolViewModel: ObservableObject {
             formatter.dateFormat = format
             if let date = formatter.date(from: trimmed) { return date }
         }
-        // Numeric 1/0 and a check-in timestamp from today are also exact evidence.
-        for key in boolKeys + statusKeys {
-            for record in accounts + summaries {
-                if let value = number(record[key]) { return value != 0 ? "已签到" : "未签到" }
-            }
-        }
-        for key in ["checkinAt", "checkInAt", "checkedInAt", "signAt", "lastCheckinAt", "lastCheckInAt"] {
-            for record in accounts + summaries {
-                if let raw = record[key], let date = parseDate(raw),
-                   Calendar(identifier: .gregorian).isDateInToday(date) { return "已签到" }
-            }
-        }
         return nil
     }
 
