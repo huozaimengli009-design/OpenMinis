@@ -86,7 +86,7 @@ enum ProxyPoolRuntime {
         return output
     }
 
-    static let scriptVersion = "proxy-pool-v3.1-20261229"
+    static let scriptVersion = "proxy-pool-v3.2-20261229"
 
     // The app owns these scripts. Older phone scripts only checked whether a
     // process existed, so a fake-alive gateway (process present, port dead)
