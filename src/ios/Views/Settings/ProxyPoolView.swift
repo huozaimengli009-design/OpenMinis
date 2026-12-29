@@ -19,8 +19,8 @@ struct ProxyAdapter: Identifiable, Hashable {
     let stopCommand: String
     let fallbackNote: String
 
-    var baseURL: URL { URL(string: "http://127.0.0.1:\(port)")! }
-    var panelURL: URL { URL(string: "http://127.0.0.1:\(port)\(panelPath)")! }
+    func baseURL(port override: Int? = nil) -> URL { URL(string: "http://127.0.0.1:\(override ?? port)")! }
+    func panelURL(port override: Int? = nil) -> URL { URL(string: "http://127.0.0.1:\(override ?? port)\(panelPath)")! }
 }
 
 enum ProxyPoolCatalog {
@@ -86,18 +86,176 @@ enum ProxyPoolRuntime {
         return output
     }
 
+    static let scriptVersion = "proxy-pool-v3-20261229"
+
+    // The app owns these scripts. Older phone scripts only checked whether a
+    // process existed, so a fake-alive gateway (process present, port dead)
+    // was never restarted. Every start/health run reinstalls this version.
+    private static let managerScript = #"""
+#!/bin/sh
+# __VERSION__
+BASE=/var/minis/shared
+STATE="$BASE/proxy-pool-state"
+LOGDIR="$BASE/logs"
+mkdir -p "$STATE" "$LOGDIR"
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOGDIR/proxy-pool.log"; }
+reason() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" > "$STATE/last-restart.txt"; log "$*"; }
+probe() { wget -qO- -T 3 "http://127.0.0.1:$1/v1/models" >/dev/null 2>&1; }
+main_pid() {
+  # Bracketed rows are zombies. Remaining rows include iSH threads; the
+  # lowest PID is the main process we launched/adopted.
+  ps 2>/dev/null | grep "$1" | grep -v grep | grep -v '\[' | awk '{print $1}' | sort -n | head -1
+}
+kill_main() {
+  pid=$(main_pid "$1")
+  [ -n "$pid" ] || return 0
+  reason "$2: kill fake/old main pid=$pid"
+  kill "$pid" 2>/dev/null || true
+  i=0; while [ $i -lt 5 ] && kill -0 "$pid" 2>/dev/null; do sleep 1; i=$((i+1)); done
+  kill -9 "$pid" 2>/dev/null || true
+  sleep 1
+}
+saved_port() { cat "$STATE/$1.port" 2>/dev/null || echo "$2"; }
+save_port() { echo "$2" > "$STATE/$1.port"; }
+trim_logs() {
+  for f in "$LOGDIR"/*.log; do
+    [ -f "$f" ] || continue
+    size=$(wc -c < "$f" 2>/dev/null || echo 0)
+    if [ "$size" -gt 524288 ]; then tail -c 262144 "$f" > "$f.tmp" && mv "$f.tmp" "$f"; fi
+  done
+}
+start_trae() {
+  port=$1
+  cfg="$BASE/traework/config.json"
+  if [ -f "$cfg" ]; then
+    cp "$cfg" "$cfg.bak-proxy-pool" 2>/dev/null || true
+    sed -i "s/127\.0\.0\.1:[0-9][0-9]*/127.0.0.1:$port/" "$cfg" 2>/dev/null || true
+  fi
+  (cd "$BASE/traework" && setsid ./tw2api -config "$cfg" >> "$LOGDIR/tw2api.log" 2>&1 < /dev/null &)
+  echo $! > "$STATE/traework.pid"
+}
+start_wb() {
+  port=$1
+  (cd "$BASE/wb" && setsid ./workbuddy-gateway-linux-arm64 serve -webui -addr 127.0.0.1 -port "$port" -auth workbuddy.json >> "$LOGDIR/workbuddy.log" 2>&1 < /dev/null &)
+  echo $! > "$STATE/workbuddy.pid"
+}
+ensure() {
+  name=$1; pattern=$2; fallback=$3; candidates=$4
+  port=$(saved_port "$name" "$fallback")
+  if probe "$port"; then save_port "$name" "$port"; echo "$name ok port=$port"; return 0; fi
+  pid=$(main_pid "$pattern")
+  if [ -n "$pid" ]; then reason "$name fake-alive port=$port pid=$pid; restarting"; else reason "$name down port=$port; starting"; fi
+  kill_main "$pattern" "$name"
+  # Try current port first, then migrate if a zombie still owns it.
+  for p in $port $candidates; do
+    [ "$p" = "$port" ] || reason "$name migrate port $port->$p (old port unavailable); update provider address to 127.0.0.1:$p"
+    if [ "$name" = traework ]; then start_trae "$p"; else start_wb "$p"; fi
+    i=0; while [ $i -lt 12 ]; do probe "$p" && { save_port "$name" "$p"; log "$name recovered port=$p"; echo "$name ok port=$p"; return 0; }; sleep 1; i=$((i+1)); done
+    kill_main "$pattern" "$name failed-bind-$p"
+  done
+  reason "$name FAILED all candidate ports: $port $candidates"
+  echo "$name failed port=$port"; return 1
+}
+ensure_all() {
+  # Serialize manual start and watchdog so repeated taps cannot stack gateways.
+  lock="$STATE/ensure.lock"
+  if ! mkdir "$lock" 2>/dev/null; then
+    age=$(( $(date +%s) - $(stat -c %Y "$lock" 2>/dev/null || echo 0) ))
+    [ "$age" -lt 180 ] && { log "ensure skipped: another run active"; return 0; }
+    rmdir "$lock" 2>/dev/null || true; mkdir "$lock" 2>/dev/null || return 0
+  fi
+  trap 'rmdir "$STATE/ensure.lock" 2>/dev/null || true' EXIT INT TERM
+  trim_logs
+  ensure traework '[t]w2api' 7867 '7868 7869 7870'; a=$?
+  ensure workbuddy '[w]orkbuddy-gateway' 8317 '8318 8319 8320'; b=$?
+  rmdir "$lock" 2>/dev/null || true; trap - EXIT INT TERM
+  [ $a -eq 0 ] && [ $b -eq 0 ]
+}
+watchdog() {
+  if [ -f "$STATE/watchdog.pid" ] && kill -0 "$(cat "$STATE/watchdog.pid")" 2>/dev/null; then return 0; fi
+  # Replace the old phone watchdog (process-exists-only logic) once.
+  for pid in $(ps 2>/dev/null | grep '[w]atchdog.sh' | awk '{print $1}'); do kill "$pid" 2>/dev/null || true; done
+  ( log "watchdog started version=__VERSION__";
+    while true; do ensure_all >/dev/null 2>&1 || true; sleep 30; done ) >/dev/null 2>&1 &
+  echo $! > "$STATE/watchdog.pid"
+}
+case "$1" in
+  ensure) ensure_all ;;
+  watchdog) watchdog ;;
+  ports) echo "traework=$(saved_port traework 7867)"; echo "workbuddy=$(saved_port workbuddy 8317)" ;;
+  *) ensure_all ;;
+esac
+"""#
+
+    static func installScripts() async throws {
+        let manager = managerScript.replacingOccurrences(of: "__VERSION__", with: scriptVersion)
+        let command = """
+        mkdir -p /var/minis/shared/logs /var/minis/shared/proxy-pool-state
+        cat > /var/minis/shared/proxy-pool-manager.sh <<'EOS'
+        \(manager)
+        EOS
+        cat > /var/minis/shared/start-all.sh <<'EOS'
+        #!/bin/sh
+        # \(scriptVersion)
+        sh /var/minis/shared/proxy-pool-manager.sh ensure
+        sh /var/minis/shared/proxy-pool-manager.sh watchdog
+        EOS
+        cat > /var/minis/shared/watchdog.sh <<'EOS'
+        #!/bin/sh
+        # \(scriptVersion)
+        exec sh /var/minis/shared/proxy-pool-manager.sh watchdog
+        EOS
+        chmod +x /var/minis/shared/proxy-pool-manager.sh /var/minis/shared/start-all.sh /var/minis/shared/watchdog.sh
+        echo installed-\(scriptVersion)
+        """
+        _ = try await runShell(command, timeout: 30)
+    }
+
     static func startAll() async throws -> String {
-        try await runShell("sh /var/minis/shared/start-all.sh")
+        try await installScripts()
+        return try await runShell("sh /var/minis/shared/start-all.sh", timeout: 120)
+    }
+
+    static func restart(adapterId: String) async throws -> String {
+        try await installScripts()
+        let pattern = adapterId == "traework" ? "[t]w2api" : "[w]orkbuddy-gateway"
+        // Kill only the real main process (never bracketed zombies), then let
+        // ensure() verify the port and migrate if the old port stays occupied.
+        let command = """
+        pid=$(ps 2>/dev/null | grep '\(pattern)' | grep -v grep | grep -v '\\[' | awk '{print $1}' | sort -n | head -1)
+        [ -n "$pid" ] && kill -9 "$pid" 2>/dev/null || true
+        sleep 1
+        sh /var/minis/shared/start-all.sh
+        """
+        return try await runShell(command, timeout: 120)
+    }
+
+    static func currentPorts() async -> [String: Int] {
+        guard (try? await installScripts()) != nil,
+              let out = try? await runShell("sh /var/minis/shared/proxy-pool-manager.sh ports", timeout: 20) else { return [:] }
+        var result: [String: Int] = [:]
+        for line in out.split(separator: "\n") {
+            let parts = line.split(separator: "=")
+            if parts.count == 2, let port = Int(parts[1]) { result[String(parts[0])] = port }
+        }
+        return result
     }
 
     static func healthCheck() async throws -> String {
+        try await installScripts()
         let command = """
-        echo '== 进程 =='; ps | grep -E 'workbuddy|tw2api|watchdog' | grep -v grep || true
-        echo '== 端口 =='
-        for p in 8317 7867; do wget -qO- -T 3 "http://127.0.0.1:$p/v1/models" >/dev/null 2>&1 && echo "$p 正常" || echo "$p 不通"; done
-        echo '== 看门狗 =='; ps | grep '[w]atchdog' || echo '未发现'
-        echo '== 日志 =='; du -h /var/minis/shared/logs/* 2>/dev/null | tail -10 || true
-        echo '== 脚本 =='; ls -l /var/minis/shared/start-all.sh /var/minis/shared/watchdog.sh 2>/dev/null || true
+        echo '== 脚本版本 =='; echo '\(scriptVersion)'
+        echo '== 脚本哈希 =='; (sha256sum /var/minis/shared/proxy-pool-manager.sh /var/minis/shared/start-all.sh /var/minis/shared/watchdog.sh 2>/dev/null || md5sum /var/minis/shared/proxy-pool-manager.sh /var/minis/shared/start-all.sh /var/minis/shared/watchdog.sh 2>/dev/null || echo '无哈希工具')
+        echo '== 当前端口状态 =='; sh /var/minis/shared/proxy-pool-manager.sh ports
+        echo '== 最近重启原因 =='; cat /var/minis/shared/proxy-pool-state/last-restart.txt 2>/dev/null || echo '暂无记录（旧脚本未记录）'
+        echo '== 进程 =='; ps | grep -E 'workbuddy|tw2api|watchdog|proxy-pool-manager' | grep -v grep || true
+        echo '== 端口探测 =='
+        for p in $(sh /var/minis/shared/proxy-pool-manager.sh ports | cut -d= -f2); do wget -qO- -T 3 "http://127.0.0.1:$p/v1/models" >/dev/null 2>&1; echo "$p wget_exit=$?"; done
+        echo '== 看门狗 =='; ps | grep -E '[w]atchdog|[p]roxy-pool-manager' || echo '未发现'
+        echo '== 日志大小 =='; ls -l /var/minis/shared/logs/*.log 2>/dev/null || echo '无日志文件'
+        echo '== 日志为0说明 =='; echo '旧脚本/重定向截断或进程未刷盘会造成0字节；新版改为追加写入并记录proxy-pool.log'
+        echo '== 号池日志尾部 =='; tail -30 /var/minis/shared/logs/proxy-pool.log 2>/dev/null || echo '暂无'
+        echo '== 脚本 =='; ls -l /var/minis/shared/proxy-pool-manager.sh /var/minis/shared/start-all.sh /var/minis/shared/watchdog.sh 2>/dev/null || true
         """
         return try await runShell(command, timeout: 45)
     }
@@ -135,6 +293,7 @@ final class ProxyPoolViewModel: ObservableObject {
     @Published var busy = false
     @Published var message = ""
     @Published var healthText = ""
+    @Published var ports: [String: Int] = [:]
     @Published var cooldownUntil: [String: Date] = [:]
     @Published var enabledPresets: Set<String> = Set(
         UserDefaults.standard.stringArray(forKey: "proxyPool.enabledPresets") ?? [])
@@ -158,6 +317,7 @@ final class ProxyPoolViewModel: ObservableObject {
 
     func refresh() async {
         busy = true; defer { busy = false }
+        ports = await ProxyPoolRuntime.currentPorts()
         for adapter in ProxyPoolCatalog.adapters where adapter.installedByDefault {
             statuses[adapter.id] = await fetchStatus(adapter)
         }
@@ -168,7 +328,8 @@ final class ProxyPoolViewModel: ObservableObject {
         busy = true; defer { busy = false }
         do {
             _ = try await ProxyPoolRuntime.startAll()
-            message = "启动命令已执行，正在刷新状态"
+            ports = await ProxyPoolRuntime.currentPorts()
+            message = "启动/自愈已执行，正在刷新状态"
             for adapter in ProxyPoolCatalog.adapters where adapter.installedByDefault {
                 statuses[adapter.id] = await fetchStatus(adapter)
             }
@@ -182,6 +343,16 @@ final class ProxyPoolViewModel: ObservableObject {
             message = "\(adapter.name) \(label)完成"
             if adapter.installedByDefault { statuses[adapter.id] = await fetchStatus(adapter) }
         } catch { message = "\(adapter.name) \(label)失败：\(error.localizedDescription)" }
+    }
+
+    func restart(_ adapter: ProxyAdapter) async {
+        busy = true; defer { busy = false }
+        do {
+            _ = try await ProxyPoolRuntime.restart(adapterId: adapter.id)
+            ports = await ProxyPoolRuntime.currentPorts()
+            statuses[adapter.id] = await fetchStatus(adapter)
+            message = "\(adapter.name) 已重启并验端口"
+        } catch { message = "\(adapter.name) 重启失败：\(error.localizedDescription)" }
     }
 
     func health() async {
@@ -226,13 +397,14 @@ final class ProxyPoolViewModel: ObservableObject {
         // from the local hub snapshot, explicitly labelled with its time.
         if adapter.id == "workbuddy", status.quota == "—" || status.checkin == "—" {
             if let snapshot = await fetchHubSnapshot() {
+                let stale = Date().timeIntervalSince(snapshot.date) > 900
                 var snapStatus = status
                 if Self.applyExactStatus(snapshot.root, adapterId: adapter.id, to: &snapStatus, snapshot: true) {
                     if status.quota == "—" { status.quota = snapStatus.quota }
                     if status.checkin == "—" { status.checkin = snapStatus.checkin }
                     if status.expiry == "—" { status.expiry = snapStatus.expiry }
                     let models = snapStatus.sourceNote
-                    status.sourceNote = "本地快照 · \(Self.timeText(snapshot.date))" + (models.isEmpty ? "" : " · \(models)")
+                    status.sourceNote = (stale ? "旧快照（非实时）" : "本地快照") + " · \(Self.timeText(snapshot.date))" + (models.isEmpty ? "" : " · \(models)") + (snapshot.refreshNote.isEmpty ? "" : " · \(snapshot.refreshNote)")
                 }
             }
         }
@@ -242,12 +414,21 @@ final class ProxyPoolViewModel: ObservableObject {
         return status
     }
 
-    private func fetchHubSnapshot() async -> (root: [String: Any], date: Date)? {
+    private func fetchHubSnapshot() async -> (root: [String: Any], date: Date, refreshNote: String)? {
         // Refresh is best-effort and local-only; never let it block reading
         // the existing snapshot, and never involve a model or credentials.
-        _ = try? await ProxyPoolRuntime.runShell(
-            "[ -f /var/minis/shared/hub/refresh.sh ] && sh /var/minis/shared/hub/refresh.sh >/dev/null 2>&1 || true",
-            timeout: 20)
+        var refreshNote = ""
+        do {
+            let out = try await ProxyPoolRuntime.runShell(
+                "if [ -f /var/minis/shared/hub/refresh.sh ]; then sh /var/minis/shared/hub/refresh.sh 2>&1; echo __EXIT__=$?; else echo __EXIT__=127; echo refresh.sh不存在; fi",
+                timeout: 20)
+            if !out.contains("__EXIT__=0") {
+                let tail = out.split(separator: "\n").suffix(2).joined(separator: " ")
+                refreshNote = "刷新失败：" + String(ProxyPoolRuntime.redact(tail).prefix(80))
+            }
+        } catch {
+            refreshNote = "刷新失败：" + String(ProxyPoolRuntime.redact(error.localizedDescription).prefix(80))
+        }
         let command = """
         f=/var/minis/shared/hub/data/hub_data.json
         [ -f "$f" ] || exit 1
@@ -269,11 +450,11 @@ final class ProxyPoolViewModel: ObservableObject {
            let epoch = TimeInterval(first.dropFirst("__MTIME__=".count)), epoch > 0 {
             date = Date(timeIntervalSince1970: epoch)
         }
-        return (root, date ?? Date())
+        return (root, date ?? Date(), refreshNote)
     }
 
     private func request(_ adapter: ProxyAdapter, path: String) async -> (code: Int?, data: Data?) {
-        guard let url = URL(string: "http://127.0.0.1:\(adapter.port)\(path)") else { return (nil, nil) }
+        guard let url = URL(string: "http://127.0.0.1:\(ports[adapter.id] ?? adapter.port)\(path)") else { return (nil, nil) }
         var req = URLRequest(url: url)
         req.timeoutInterval = 4
         req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -285,7 +466,7 @@ final class ProxyPoolViewModel: ObservableObject {
 
     // MARK: Exact-field parsing (deterministic; no substring field guessing)
 
-    private static let containerKeys = ["data", "overview", "summary", "result", "account", "domestic", "cn", "pool", "usage", "quota"]
+    private static let containerKeys = ["data", "overview", "summary", "result", "account", "domestic", "cn", "pool", "usage", "quota", "checkin", "checkIn", "sign", "dailyCheckin"]
     private static let accountArrayKeys = ["accounts", "accountList", "domesticAccounts", "cnAccounts", "items", "list"]
 
     private static func applyExactStatus(_ root: [String: Any], adapterId: String,
@@ -429,7 +610,7 @@ final class ProxyPoolViewModel: ObservableObject {
     }
 
     private static func exactCheckin(accounts: [[String: Any]], summaries: [[String: Any]]) -> String? {
-        let boolKeys = ["checkedIn", "checked_in", "checkinDone", "checkInDone", "hasCheckedIn", "signedIn", "isCheckedIn"]
+        let boolKeys = ["checkedIn", "checked_in", "checkinDone", "checkInDone", "hasCheckedIn", "signedIn", "isCheckedIn", "checkedInToday", "todayCheckedIn", "isSigned", "signDone", "checkInSuccess", "checkinSuccess", "success", "done", "completed"]
         for key in boolKeys {
             let values = accounts.compactMap { bool($0[key]) }
             if !values.isEmpty {
@@ -443,17 +624,29 @@ final class ProxyPoolViewModel: ObservableObject {
                 if let value = bool(record[key]) { return value ? "已签到" : "未签到" }
             }
         }
-        let statusKeys = ["checkinStatus", "checkInStatus", "checkin", "checkIn", "signStatus"]
+        let statusKeys = ["checkinStatus", "checkInStatus", "checkin", "checkIn", "signStatus", "dailyCheckinStatus", "todayCheckin"]
         for key in statusKeys {
             for record in accounts + summaries {
                 guard let raw = record[key] else { continue }
                 if let value = bool(raw) { return value ? "已签到" : "未签到" }
                 if let text = raw as? String {
                     let lower = text.lowercased()
-                    if ["success", "done", "checked", "signed", "ok", "已签到", "完成"].contains(lower) { return "已签到" }
+                    if ["success", "done", "checked", "signed", "ok", "已签到", "完成", "签到成功", "已完成"].contains(lower) { return "已签到" }
                     if ["pending", "todo", "unchecked", "unsigned", "未签到"].contains(lower) { return "未签到" }
                     if !text.isEmpty, text.count <= 12 { return text }
                 }
+            }
+        }
+        // Numeric 1/0 and a check-in timestamp from today are also exact evidence.
+        for key in boolKeys + statusKeys {
+            for record in accounts + summaries {
+                if let value = number(record[key]) { return value != 0 ? "已签到" : "未签到" }
+            }
+        }
+        for key in ["checkinAt", "checkInAt", "checkedInAt", "signAt", "lastCheckinAt", "lastCheckInAt"] {
+            for record in accounts + summaries {
+                if let raw = record[key], let date = parseDate(raw),
+                   Calendar(identifier: .gregorian).isDateInToday(date) { return "已签到" }
             }
         }
         return nil
@@ -503,6 +696,18 @@ final class ProxyPoolViewModel: ObservableObject {
             formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
             formatter.dateFormat = format
             if let date = formatter.date(from: trimmed) { return date }
+        }
+        // Numeric 1/0 and a check-in timestamp from today are also exact evidence.
+        for key in boolKeys + statusKeys {
+            for record in accounts + summaries {
+                if let value = number(record[key]) { return value != 0 ? "已签到" : "未签到" }
+            }
+        }
+        for key in ["checkinAt", "checkInAt", "checkedInAt", "signAt", "lastCheckinAt", "lastCheckInAt"] {
+            for record in accounts + summaries {
+                if let raw = record[key], let date = parseDate(raw),
+                   Calendar(identifier: .gregorian).isDateInToday(date) { return "已签到" }
+            }
         }
         return nil
     }
@@ -604,7 +809,7 @@ struct ProxyPoolView: View {
         .navigationTitle("反代号池")
         .task { await vm.refresh() }
         .sheet(item: $webAdapter) { adapter in
-            ProxyWebSheet(adapter: adapter)
+            ProxyWebSheet(adapter: adapter, port: vm.ports[adapter.id] ?? adapter.port)
         }
         .sheet(isPresented: $showTaskOrder) {
             ProxyTaskOrderView()
@@ -619,7 +824,7 @@ struct ProxyPoolView: View {
                 Circle().fill(status.online ? Color.green : Color.orange).frame(width: 11, height: 11)
                 Text(adapter.name).font(.headline)
                 Spacer()
-                Text("\(adapter.port) · \(status.detail)").font(.subheadline).foregroundStyle(.secondary)
+                Text("\(vm.ports[adapter.id] ?? adapter.port) · \(status.detail)").font(.subheadline).foregroundStyle(.secondary)
             }
             HStack(spacing: 16) {
                 metric(status.quotaTitle, status.quota)
@@ -639,11 +844,7 @@ struct ProxyPoolView: View {
             }
             HStack(spacing: 8) {
                 Button("启动") { Task { await vm.runAdapter(adapter, command: adapter.startCommand, label: "启动") } }
-                Button("重启") {
-                    Task {
-                        await vm.runAdapter(adapter, command: adapter.stopCommand + "; sleep 1; " + adapter.startCommand, label: "重启")
-                    }
-                }
+                Button("重启") { Task { await vm.restart(adapter) } }
                 Button("登录") { webAdapter = adapter }
                 Button("子面板") { webAdapter = adapter }
             }
@@ -694,7 +895,7 @@ struct ProxyPoolView: View {
     private func exportDiagnostic() {
         let statusLines = ProxyPoolCatalog.adapters.map { adapter in
             let s = vm.statuses[adapter.id]
-            return "\(adapter.name) port=\(adapter.port) online=\(s?.online ?? false) http=\(s?.httpCode.map(String.init) ?? "-") quota=\(s?.quota ?? "-") checkin=\(s?.checkin ?? "-") expiry=\(s?.expiry ?? "-") source=\(s?.sourceNote ?? "-")"
+            return "\(adapter.name) port=\(vm.ports[adapter.id] ?? adapter.port) online=\(s?.online ?? false) http=\(s?.httpCode.map(String.init) ?? "-") quota=\(s?.quota ?? "-") checkin=\(s?.checkin ?? "-") expiry=\(s?.expiry ?? "-") source=\(s?.sourceNote ?? "-")"
         }.joined(separator: "\n")
         let text = ProxyPoolRuntime.redact("""
         Minis知行版反代诊断包
@@ -712,6 +913,7 @@ struct ProxyPoolView: View {
 
 private struct ProxyWebSheet: View {
     let adapter: ProxyAdapter
+    let port: Int
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
@@ -720,7 +922,7 @@ private struct ProxyWebSheet: View {
                     .font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
-                ProxyWebView(url: adapter.panelURL)
+                ProxyWebView(url: adapter.panelURL(port: port))
             }
             .navigationTitle(adapter.name)
             .toolbar { Button("完成") { dismiss() } }
